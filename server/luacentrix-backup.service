@@ -1,0 +1,9 @@
+[Unit]
+Description=LuaCentrix daily backup
+After=network.target
+
+[Service]
+Type=oneshot
+Environment=DATABASE_PATH=/var/lib/luacentrix/luacentrix.db
+Environment=BACKUP_DIR=/var/backups/luacentrix
+ExecStart=/usr/bin/env bash /opt/luacentrix/server/backup.sh
