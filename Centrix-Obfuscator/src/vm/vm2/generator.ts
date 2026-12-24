@@ -28,6 +28,7 @@ export interface VM2Options {
   hybridNative?: boolean
   hybridThreshold?: number
   nativeBudget?: number
+  nativeLoops?: boolean | 'opaque'
 }
 
 const SYN = {
@@ -546,7 +547,8 @@ interface Ctx {
   seed: number
   level: VM2Level
   rkOffset: number
-  params: { fold: boolean; hotChain: boolean; shuffle: boolean; superblockMax: number; prime: number; checkEvery: number; hotOps: number[]; lua51?: boolean }
+  params: { fold: boolean; hotChain: boolean; shuffle: boolean; superblockMax: number; prime: number; checkEvery: number; hotOps: number[]; lua51?: boolean; nativeLoops?: boolean | 'opaque' }
+  opaqueNative?: boolean
   hybrid?: { nativeFns: Map<number, string>; lines: string[] }
   verifier?: RegBytecodeChunk
   minRun: number
@@ -1400,7 +1402,7 @@ function emitOpBody(op: number, ctx: Ctx, variant = 0): string {
       const childProtoId = -1
       void childProtoId
       return `do local _p=${n.P}[${n.B}+1];if _p then local _nu={};local _ud=_p[${ctx.slotNames.U}];if _ud then for _ui,_d in ${n.ipairs}(_ud) do if _d[1]==1 then local _b;for _oi=1,#${n.open} do if ${n.open}[_oi][2]==_d[2]+1 then _b=${n.open}[_oi];break end end;if not _b then _b={${n.R},_d[2]+1};${n.open}[#${n.open}+1]=_b end;_nu[_ui]=_b else _nu[_ui]=${n.U}[_d[2]+1] end end end;` +
-        `local _nf=${n.nfn} and ${n.nfn}[_p[${ctx.slotNames.ID}]];${R}[${n.A}+1]=function(...) if _nf then return _nf(_nu,...) end return ${n.run}(_p[${ctx.slotNames.C}],_p[${ctx.slotNames.K}],_p[${ctx.slotNames.P}],_nu,{...},select("#",...),_p[${ctx.slotNames.MR}],_p[${ctx.slotNames.N}],_p[${ctx.slotNames.BK}],_p[${ctx.slotNames.ID}]) end end end`
+        `local _nf=${n.nfn} and ${n.nfn}[_p[${ctx.slotNames.ID}]];${R}[${n.A}+1]=function(...) if _nf then return _nf(_nu,...) end;local _id=_p[${ctx.slotNames.ID}];if _leafK[_id] then local _n=(_leafN[_id] or 0)+1;_leafN[_id]=_n;if _n%${Math.max(32, Math.floor(ctx.params.checkEvery / 4))}~=0 then if POISON.n~=0 then error("integrity",0) end;local _f=_leafP[_id][6];if _f then return _f(_leafK[_id],_nu,...) end;return _lrun(_id,_nu,...) end;_leafK[_id]=nil;_leafP[_id][5]=nil;_leafP[_id][6]=nil end;return ${n.run}(_p[${ctx.slotNames.C}],_p[${ctx.slotNames.K}],_p[${ctx.slotNames.P}],_nu,{...},select("#",...),_p[${ctx.slotNames.MR}],_p[${ctx.slotNames.N}],_p[${ctx.slotNames.BK}],_p[${ctx.slotNames.ID}]) end end end`
     }
     case RegOp.PCALL:
       return variant === 2 ? `do local _t=_callm(_st,0,${n.A},${n.B},${n.Cv}) end` : variant === 1 ? `do local _f=${R}[${n.A}+1];local _t=_f;local _r;if ${n.B}==1 then _r=${n.pack}(${n.pcall}(_t)) elseif ${n.B}==2 then _r=${n.pack}(${n.pcall}(_t,${R}[${n.A}+2])) elseif ${n.B}==3 then _r=${n.pack}(${n.pcall}(_t,${R}[${n.A}+2],${R}[${n.A}+3])) else _r=${n.pack}(${n.pcall}(_t,${n.unpack}(${R},${n.A}+2,${n.A}+${n.B}))) end;${store(n.A, n.Cv, '_r.n')} end` : `do local _f=${R}[${n.A}+1];local _r;if ${n.B}==1 then _r=${n.pack}(${n.pcall}(_f)) elseif ${n.B}==2 then _r=${n.pack}(${n.pcall}(_f,${R}[${n.A}+2])) elseif ${n.B}==3 then _r=${n.pack}(${n.pcall}(_f,${R}[${n.A}+2],${R}[${n.A}+3])) else _r=${n.pack}(${n.pcall}(_f,${n.unpack}(${R},${n.A}+2,${n.A}+${n.B}))) end;${store(n.A, n.Cv, '_r.n')} end`
@@ -1477,7 +1479,18 @@ function groupTemplate(op: number, ctx: Ctx): string | null {
   }
 }
 
+const binarySymbols = new Map<number, string>([
+  [RegOp.ADD, '+'], [RegOp.SUB, '-'], [RegOp.MUL, '*'],
+  [RegOp.DIV, '/'], [RegOp.MOD, '%'], [RegOp.POW, '^'], [RegOp.IDIV, '//'],
+])
+
 function emitOp(op: number, ctx: Ctx, variant = 0): string {
+  const symbol = op === RegOp.IDIV && ctx.params.lua51 ? undefined : binarySymbols.get(op)
+  if (variant === 0 && symbol) {
+    const n = ctx.names
+    const offset = ctx.rkOffset
+    return `if ${n.B}<${offset} and ${n.Cv}<${offset} then ${n.R}[${n.A}+1]=${n.R}[${n.B}+1]${symbol}${n.R}[${n.Cv}+1] else local _xb,_xc;if ${n.B}<${offset} then _xb=${n.R}[${n.B}+1] else _xb=${n.K}[${n.B}-${offset - 1}] end;if ${n.Cv}<${offset} then _xc=${n.R}[${n.Cv}+1] else _xc=${n.K}[${n.Cv}-${offset - 1}] end;${n.R}[${n.A}+1]=_xb${symbol}_xc end`
+  }
   if (variant === 2) {
     const grouped = groupTemplate(op, ctx)
     if (grouped !== null) return grouped
@@ -1490,9 +1503,79 @@ function emitOp(op: number, ctx: Ctx, variant = 0): string {
   return variant === 1 ? `do ${body} end` : `if true then ${body} end`
 }
 
-function buildHandlers(ctx: Ctx, enc: number[], enc2: number[], enc3: number[]): string {
+function leafRuntime(ctx: Ctx, protos: ProtoPlan[]): string[] {
+  const ops: number[] = [
+    RegOp.LOADK, RegOp.MOVE, RegOp.ADD, RegOp.SUB, RegOp.MUL, RegOp.DIV,
+    RegOp.MOD, RegOp.POW, RegOp.IDIV, RegOp.UNM, RegOp.GETUPVAL,
+    RegOp.SETUPVAL, SYN.RET0, SYN.RET1, SYN.RETN, RegOp.VARARG,
+  ]
+  const rng = makeRng(ctx.seed).fork('leaf-vm')
+  const slots = rng.shuffle(ops.map((_, i) => i + 1))
+  const slot = new Map(ops.map((op, i) => [op, slots[i]!]))
+  const mul = 33 + 2 * rng.int(40)
+  const init = rng.int(1000000) + 1
+  const plans: string[] = []
+  if (ctx.level !== 'debug') for (const p of protos) {
+    if (p.nParams > 4 || p.raw.length < 8 || p.raw.length > 64) continue
+    const mask = 1 + rng.fork(`opcode-mask:${p.id}`).int(ops.length - 1)
+    const data: number[] = []
+    let valid = true
+    for (let i = 0; i < p.raw.length; i += 4) {
+      const op = p.raw[i]!, s = slot.get(op)
+      const ret = op === SYN.RET0 || op === SYN.RET1 || op === SYN.RETN
+      const forward = p.isVararg && p.raw.length === 8 && p.raw[0] === RegOp.VARARG &&
+        p.raw[2] === 0 && p.raw[4] === SYN.RETN && p.raw[1] === p.raw[5] && p.raw[6] === 0
+      if (s === undefined || (ret && i !== p.raw.length - 4) || (op === SYN.RETN && !forward && (p.raw[i + 2]! < 2 || p.raw[i + 2]! > 5)) ||
+        (op === RegOp.VARARG && (!p.isVararg || (!forward && (p.raw[i + 2]! < 2 || p.raw[i + 2]! > 5))))) { valid = false; break }
+      data.push((s - 1 + mask) % ops.length + 1, p.raw[i + 1]!, p.raw[i + 2]!, p.raw[i + 3]!)
+    }
+    if (!valid || ![SYN.RET0, SYN.RET1, SYN.RETN].includes(p.raw[p.raw.length - 4]!)) continue
+    const encoded = encodeCodeString(data)
+    if (!encoded) continue
+    let hash = init + mask
+    for (const x of data) hash = (hash * mul + x) % 2147483647
+    plans.push(`[${p.id}]={${encoded},${emitNumber(hash, rng.fork(`hash:${p.id}`))},${p.regBase ?? 0},${p.nParams},nil,nil,${emitNumber(mask, rng.fork(`mask:${p.id}`))}}`)
+  }
+  if (plans.length === 0) return ['local _leafP={};local _leafK={};local _leafN={};local _lrun']
+  const bodies = [
+    'r[a+1]=K[b+1]', 'r[a+1]=r[b+1]',
+    ...['+', '-', '*', '/', '%', '^', '//'].map(op => `local x,y;if b>=${ctx.rkOffset} then x=K[b-${ctx.rkOffset - 1}] else x=r[b+1] end;if c>=${ctx.rkOffset} then y=K[c-${ctx.rkOffset - 1}] else y=r[c+1] end;r[a+1]=x${op === '//' && ctx.params.lua51 ? '' : op}y`),
+    'r[a+1]=-r[b+1]',
+    'local u=U[b+1];if u[2] then r[a+1]=u[1][u[2]] else r[a+1]=u[1] end',
+    'local u=U[b+1];if u[2] then u[1][u[2]]=r[a+1] else u[1]=r[a+1] end',
+    'return', 'return r[a+1]', `return ${ctx.names.unpack}(r,a+1,a+b-1)`,
+    'local v1,v2,v3,v4=select(n+1,...);r[a+1]=v1;if b>2 then r[a+2]=v2 end;if b>3 then r[a+3]=v3 end;if b>4 then r[a+4]=v4 end',
+  ]
+  if (ctx.params.lua51) bodies[8] = 'local x,y;if b>=' + ctx.rkOffset + ' then x=K[b-' + (ctx.rkOffset - 1) + '] else x=r[b+1] end;if c>=' + ctx.rkOffset + ' then y=K[c-' + (ctx.rkOffset - 1) + '] else y=r[c+1] end;r[a+1]=math.floor(x/y)'
+  const dispatch = rng.shuffle(ops.map((_, i) => i)).map((i, j) =>
+    `${j === 0 ? 'if' : 'elseif'} op==${slots[i]} then ${bodies[i]}`).join(' ')
+  const operand = (name: string, v: string): string =>
+    `if ${v}>=${ctx.rkOffset} then ${name}=K[${v}-${ctx.rkOffset - 1}] elseif ${v}==base then ${name}=v1 elseif ${v}==base+1 then ${name}=v2 elseif ${v}==base+2 then ${name}=v3 else ${name}=v4 end`
+  const upOperand = (name: string, v: string): string => `if ${v}==g then ${name}=z else ${operand(name, v)} end`
+  const binary = ['+', '-', '*', '/', '%', '^', ctx.params.lua51 ? null : '//'].map((op, i) => {
+    const result = op ? `x${op}y` : 'math.floor(x/y)'
+    const expression = (x: string, y: string): string => op ? `${x}${op}${y}` : `math.floor(${x}/${y})`
+    const plain = `function(K,U,...) local v1,v2,v3,v4=...;local x,y;${operand('x', 'b')};${operand('y', 'c')};return ${result} end`
+    const up = `function(K,U,...) local u=U[up+1];local z;if u[2] then z=u[1][u[2]] else z=u[1] end;local v1,v2,v3,v4=...;local x,y;${upOperand('x', 'b')};${upOperand('y', 'c')};local result=${result};if u[2] then u[1][u[2]]=result else u[1]=result end;return result end`
+    const update = (x: string, y: string): string =>
+      `function(K,U,v1) local u=U[up+1];local z;if u[2] then z=u[1][u[2]] else z=u[1] end;local result=${expression(x, y)};if u[2] then u[1][u[2]]=result else u[1]=result end;return result end`
+    const constant = (v: string): string => `K[${v}-${ctx.rkOffset - 1}]`
+    const direct = `if b==base and c==base+1 then return function(K,U,v1,v2) return ${expression('v1', 'v2')} end elseif b==base and c>=${ctx.rkOffset} then return function(K,U,v1) return ${expression('v1', constant('c'))} end elseif c==base and b>=${ctx.rkOffset} then return function(K,U,v1) return ${expression(constant('b'), 'v1')} end end`
+    const directUp = `if b==g and c==base then return ${update('z', 'v1')} elseif c==g and b==base then return ${update('v1', 'z')} end`
+    return `[${slots[i + 2]}]=function(b,c,base,g,up) if up then ${directUp};return ${up} else ${direct};return ${plain} end end`
+  }).join(',')
+  const fast = `local _lops={${binary}};local function _lup(code,base,n) if (#code~=16 and #code~=20) or code[1]~=${slots[10]} or code[9]~=${slots[11]} or code[6]~=code[10] or code[3]~=code[11] or code[#code-3]~=${slots[13]} then return nil end;local g,up=code[2],code[3];if #code==16 then if code[14]~=code[6] then return nil end else if code[13]~=${slots[10]} or code[15]~=up or code[18]~=code[14] then return nil end end;local f=_lops[code[5]];local b,c=code[7],code[8];if not f or (b~=g and b<${ctx.rkOffset} and (b<base or b>=base+n)) or (c~=g and c<${ctx.rkOffset} and (c<base or c>=base+n)) then return nil end;return f(b,c,base,g,up) end;local function _lmake(code,base,n) if #code==8 and code[1]==${slots[15]} and code[3]==0 and code[5]==${slots[14]} and code[2]==code[6] and code[7]==0 then return function(K,U,...) return select(n+1,...) end end;local u=_lup(code,base,n);if u then return u end;if #code~=8 or code[5]~=${slots[13]} or code[2]~=code[6] then return nil end;local f=_lops[code[1]];local b,c=code[3],code[4];if not f or (b<${ctx.rkOffset} and (b<base or b>=base+n)) or (c<${ctx.rkOffset} and (c<base or c>=base+n)) then return nil end;return f(b,c,base) end`
+  return [
+    `local _leafP={${rng.shuffle(plans).join(',')}};local _leafK={};local _leafN={}`,
+    fast,
+    `local function _lrun(id,U,...) if POISON.n~=0 then error("integrity",0) end;local p=_leafP[id];local code=p[5];if not code then code=${ctx.names.codeDec}(p[1]);local h=${init}+p[7];for i=1,#code do h=(h*${mul}+code[i])%2147483647 end;if h~=p[2] then error("integrity",0) end;for i=1,#code,4 do code[i]=(code[i]-1-p[7])%${ops.length}+1 end;p[5]=code;p[6]=_lmake(code,p[3],p[4]) end;local K=_leafK[id];if p[6] then return p[6](K,U,...) end;local r={};local base=p[3];local n=p[4];if n>0 then local a,b,c,d=...;r[base+1]=a;if n>1 then r[base+2]=b end;if n>2 then r[base+3]=c end;if n>3 then r[base+4]=d end end;for i=1,#code,4 do local op,a,b,c=code[i],code[i+1],code[i+2],code[i+3];${dispatch} else error("integrity",0) end end end`,
+  ]
+}
+
+function buildHandlers(ctx: Ctx, enc: number[], enc2: number[], enc3: number[], protos: ProtoPlan[]): string {
   const n = ctx.names
   const lines: string[] = [`local ${n.H}={}`, `local ${n.H}_d={}`]
+  lines.push(...leafRuntime(ctx, protos))
   const closeupval = RegOp.CLOSEUPVAL as number
   const body0 = emitOp(closeupval, ctx)
   const body1 = `do local _SA=st.A;${body0.split('st.A').join('_SA')} end`
@@ -2094,7 +2177,24 @@ function arithInline(k: number, a: string, b: string, lua51 = false): string {
   }
 }
 
+function nativeArithmeticOrder(ctx: Ctx): number[] {
+  return makeRng(ctx.seed).fork('native-arithmetic-order').shuffle([0, 1, 2, 3, 4, 5, 6, 7])
+}
+
+function nativeArithmetic(ctx: Ctx, k: number, a: string, b: string, lua51 = false): string {
+  if (!ctx.opaqueNative) return arithInline(k, a, b, lua51)
+  const slot = nativeArithmeticOrder(ctx).indexOf(k) + 1
+  if (slot < 1) return arithInline(k, a, b, lua51)
+  return `_n${slot}(${a},${b})`
+}
+
+function nativeArithmeticTable(ctx: Ctx): string {
+  const order = nativeArithmeticOrder(ctx)
+  return `local ${order.map((_, i) => `_n${i + 1}`).join(',')}=${order.map(k => `function(a,b) return ${arithInline(k, 'a', 'b', ctx.params.lua51)} end`).join(',')};`
+}
+
 function renderDirectOp(op: number, a: number, b: number, c: number, ctx: Ctx, iReg = -1): string {
+  const arithInline = (k: number, a: string, b: string, lua51 = false): string => nativeArithmetic(ctx, k, a, b, lua51)
   if (op === RegOp.NOP) return ''
   const n = ctx.names
   const dest = `st.R[${a + 1}]`
@@ -2161,6 +2261,7 @@ function readsRegConservative(op: number, a: number, b: number, c: number, reg: 
 }
 
 function renderOptimizedDirectOp(instructions: number[][], p: ProtoPlan, ctx: Ctx, iReg: number): string[] {
+  const arithInline = (k: number, a: string, b: string, lua51 = false): string => nativeArithmetic(ctx, k, a, b, lua51)
   const n = ctx.names
   const R = 'st.R'
   const out: string[] = []
@@ -2506,6 +2607,348 @@ function buildNativeWhileLoops(p: ProtoPlan, ctx: Ctx): string[] {
   return entries
 }
 
+function renderControlDirectOp(op: number, a: number, b: number, c: number, ctx: Ctx): string | null {
+  const r = (i: number): string => `st.R[${i + 1}]`
+  const operand = (v: number): string => directOperand(v, ctx)
+  switch (op) {
+    case RegOp.NOP: case RegOp.LOADK: case RegOp.MOVE:
+    case RegOp.ADD: case RegOp.SUB: case RegOp.MUL: case RegOp.DIV:
+    case RegOp.MOD: case RegOp.POW: case RegOp.IDIV: case RegOp.UNM:
+    case RegOp.GETTABLE: case RegOp.SETTABLE: case RegOp.LOADK_IDX:
+      return renderDirectOp(op, a, b, c, ctx)
+    case RegOp.LOADNIL: return Array.from({ length: b + 1 }, (_, i) => `${r(a + i)}=nil`).join(';')
+    case RegOp.NEWTABLE: return `${r(a)}={}`
+    case RegOp.NOT: return `${r(a)}=not ${r(b)}`
+    case RegOp.LEN: return `${r(a)}=#${r(b)}`
+    case RegOp.SELF: return `${r(a + 1)}=${r(b)};${r(a)}=${r(b)}[${operand(c)}]`
+    case RegOp.GETGLOBAL:
+      return `do local _k=st.K[${b + 1}];if st.ic[1]==_k then ${r(a)}=st.ic[2] else local _v=${ctx.names.env}[_k];${r(a)}=_v;st.ic[1]=_k;st.ic[2]=_v end end`
+    case RegOp.SETGLOBAL: return `${ctx.names.env}[st.K[${b + 1}]]=${r(a)};st.ic[1]=nil`
+    case RegOp.GETUPVAL:
+      return `do local _u=st.U[${b + 1}];if _u[2] then ${r(a)}=_u[1][_u[2]] else ${r(a)}=_u[1] end end`
+    case RegOp.SETUPVAL:
+      return `do local _u=st.U[${b + 1}];if _u[2] then _u[1][_u[2]]=${r(a)} else _u[1]=${r(a)} end end`
+    case RegOp.CLOSEUPVAL:
+      return `do local _n=0;for _i=1,#st.open do local _u=st.open[_i];if _u[2] and _u[2]>=${a + 1} then _u[1]=_u[1][_u[2]];_u[2]=nil else _n=_n+1;st.open[_n]=_u end end;for _i=_n+1,#st.open do st.open[_i]=nil end end`
+    case RegOp.CONCAT:
+      return c - b <= 1 ? `${r(a)}=${r(b)}..${r(c)}`
+        : `${r(a)}=${ctx.names.concat}({${Array.from({ length: c - b + 1 }, (_, i) => r(b + i)).join(',')}})`
+    case RegOp.CALL: case RegOp.CALL1: case RegOp.CALL2: case RegOp.CALL3:
+    case SYN.CALL1: case SYN.CALL2: case SYN.CALL3: case SYN.CALLN: {
+      if (c < 1 || c > 8 || b < 1 || b > 9) return null
+      const count = op === (RegOp.CALL as number) || op === SYN.CALLN ? b - 1
+        : op === (RegOp.CALL1 as number) || op === SYN.CALL1 ? 0
+        : op === (RegOp.CALL2 as number) || op === SYN.CALL2 ? 1 : 2
+      const call = `${r(a)}(${Array.from({ length: count }, (_, i) => r(a + i + 1)).join(',')})`
+      if (c === 1) return call
+      if (c === 2) return `${r(a)}=${call}`
+      return `do local _v={${call}};${Array.from({ length: c - 1 }, (_, i) => `${r(a + i)}=_v[${i + 1}]`).join(';')} end`
+    }
+    default: return null
+  }
+}
+
+function loopResultsDead(p: ProtoPlan, start: number, first: number, count: number, ctx: Ctx): boolean {
+  const captured = new Set<number>()
+  for (const child of p.P) for (const u of child.U) if (u[0] === 1) captured.add(u[1]!)
+  for (let reg = first; reg < first + count; reg++) {
+    if (captured.has(reg)) return false
+    const seen = new Set<number>(), todo = [start]
+    while (todo.length) {
+      const q = todo.pop()!
+      if (q === p.raw.length || seen.has(q)) continue
+      if (q < 0 || q > p.raw.length || q % 4 !== 0) return false
+      seen.add(q)
+      const op = p.raw[q]!, a = p.raw[q + 1]!, b = p.raw[q + 2]!, c = p.raw[q + 3]!
+      if (op === SYN.RET0) continue
+      const cmp = FUSED_JMP_OPS.has(op)
+      const call = op === (RegOp.CALL as number) || op === SYN.CALL1 || op === SYN.CALL2 || op === SYN.CALL3 || op === SYN.CALLN ||
+        op === (RegOp.CALL1 as number) || op === (RegOp.CALL2 as number) || op === (RegOp.CALL3 as number)
+      const reads = call ? reg >= a && (b === 0 || reg < a + b)
+        : op === (RegOp.CLOSEUPVAL as number) ? false
+        : op === (RegOp.ITERPREP as number) ? reg === a
+        : op === (RegOp.TFORLOOP as number) ? reg >= a && reg <= a + 2
+        : cmp
+        ? op === (RegOp.FUSED_TEST_JMP as number) ? a === reg
+          : op === (RegOp.FUSED_TESTSET_JMP as number) ? b === reg
+            : (b < ctx.rkOffset && b === reg) || (c < ctx.rkOffset && c === reg)
+        : readsRegConservative(op, a, b, c, reg, ctx.rkOffset)
+      if (reads) return false
+      if (call && c > 1 && reg >= a && reg < a + c - 1) continue
+      if (op === (RegOp.TFORLOOP as number) && reg >= a + 3 && reg < a + 3 + c) continue
+      const writes = new Set<number>([
+        RegOp.LOADK, RegOp.MOVE, RegOp.ADD, RegOp.SUB, RegOp.MUL, RegOp.DIV, RegOp.MOD,
+        RegOp.POW, RegOp.IDIV, RegOp.UNM, RegOp.GETTABLE, RegOp.LOADK_IDX, RegOp.GETGLOBAL,
+        RegOp.GETUPVAL, RegOp.NEWTABLE, RegOp.LOADBOOL,
+      ])
+      if (writes.has(op) && a === reg) continue
+      if (op === (RegOp.JMP as number) || op === (RegOp.FORPREP as number)) todo.push(q + 4 + b * 4)
+      else if (op === (RegOp.FORLOOP as number) || op === SYN.FORLOOP1) todo.push(q + 4, q + 4 + b * 4)
+      else if (cmp) todo.push(q + 8, q + 8 + p.raw[q + 6]! * 4)
+      else if (COND_BRANCHES.has(op) || op === (RegOp.TFORLOOP as number)) todo.push(q + 4, q + 8)
+      else if (op === (RegOp.LOADBOOL as number) && c !== 0) todo.push(q + 8)
+      else todo.push(q + 4)
+    }
+  }
+  return true
+}
+
+function buildStructuredControlLoops(p: ProtoPlan, ctx: Ctx): string[] {
+  if (ctx.level === 'debug') return []
+  const entries: string[] = []
+  const renderCtx = { ...ctx, opaqueNative: false }
+  const compare = (k: number, a: string, b: string): string => `((${a})${['==', '<', '<='][k]}(${b}))`
+  const reg = (i: number): string => `st.R[${i + 1}]`
+  function range(from: number, to: number): string | null {
+    const parts: string[] = []
+    for (let q = from; q < to;) {
+      const op = p.raw[q]!, a = p.raw[q + 1]!, b = p.raw[q + 2]!, c = p.raw[q + 3]!
+      const cmpKind = op === (RegOp.FUSED_EQ_JMP as number) ? 0
+        : op === (RegOp.FUSED_LT_JMP as number) ? 1 : op === (RegOp.FUSED_LE_JMP as number) ? 2 : -1
+      if (cmpKind >= 0 && q + 24 <= to && p.raw[q + 4] === (RegOp.JMP as number) &&
+        p.raw[q + 8] === (RegOp.LOADBOOL as number) && p.raw[q + 12] === (RegOp.LOADBOOL as number) &&
+        p.raw[q + 9] === p.raw[q + 13] && p.raw[q + 15] === 0 &&
+        p.raw[q + 16] === (RegOp.FUSED_TEST_JMP as number) && p.raw[q + 20] === (RegOp.JMP as number) &&
+        p.raw[q + 17] === p.raw[q + 9]) {
+        const target = q + 8 + p.raw[q + 6]! * 4
+        if (target === q + 8 || target === q + 12) {
+          const dst = p.raw[q + 9]!
+          const fallValue = p.raw[q + (p.raw[q + 11] !== 0 ? 10 : 14)]! !== 0
+          const jumpValue = p.raw[target === q + 8 && p.raw[q + 11] === 0 ? q + 14 : target + 2]! !== 0
+          const test = `${compare(cmpKind, directOperand(b, ctx), directOperand(c, ctx))}~=(${a}~=0)`
+          parts.push(`if ${test} then ${reg(dst)}=${fallValue} else ${reg(dst)}=${jumpValue} end`)
+          q += 16
+          continue
+        }
+      }
+      const direct = renderControlDirectOp(op, a, b, c, renderCtx)
+      if (direct !== null) {
+        const text = direct
+        if (text) parts.push(text)
+        q += 4
+        continue
+      }
+      if (op === (RegOp.LOADBOOL as number)) {
+        parts.push(`${reg(a)}=${b !== 0 ? 'true' : 'false'}`)
+        if (c !== 0 && q + 8 > to) return null
+        q += c !== 0 ? 8 : 4
+        continue
+      }
+      if (op === (RegOp.ITERPREP as number)) {
+        const test = q + 4, jump = q + 8
+        if (p.raw[test] !== (RegOp.TFORLOOP as number) || p.raw[test + 1] !== a ||
+          p.raw[jump] !== (RegOp.JMP as number)) return null
+        const exit = jump + 4 + p.raw[jump + 2]! * 4
+        const back = exit - 4
+        if (exit > to || back <= jump || p.raw[back] !== (RegOp.JMP as number) ||
+          back + 4 + p.raw[back + 2]! * 4 !== test) return null
+        const count = p.raw[test + 3]!
+        if (count < 1 || count > 16) return null
+        const body = range(jump + 4, back)
+        if (body === null) return null
+        const init = `do local _it=${reg(a)};if type(_it)=="table" then local _v={${ctx.names.pcall}(${ctx.names.getmeta},_it)};if _v[1] and type(_v[2])=="table" and _v[2].__iter then ${reg(a)},${reg(a + 1)},${reg(a + 2)}=_v[2].__iter(_it) else ${reg(a)},${reg(a + 1)},${reg(a + 2)}=${ctx.names.next},_it,nil end end end`
+        const assign = Array.from({ length: count }, (_, i) => `${reg(a + 3 + i)}=_v[${i + 1}]`).join(';')
+        if (loopResultsDead(p, exit, a + 3, count, ctx)) {
+          const vars = Array.from({ length: count }, (_, i) => `_v${i + 1}`)
+          const stores = vars.map((v, i) => `${reg(a + 3 + i)}=${v}`).join(';')
+          const fallback = `while true do local _v={${reg(a)}(${reg(a + 1)},${reg(a + 2)})};${assign};if _v[1]==nil then break end;${reg(a + 2)}=_v[1]${body ? ';' + body : ''} end`
+          parts.push(`${init};if type(${reg(a)})=="function" then for ${vars.join(',')} in ${reg(a)},${reg(a + 1)},${reg(a + 2)} do ${reg(a + 2)}=_v1;${stores}${body ? ';' + body : ''} end else ${fallback} end`)
+        } else {
+          parts.push(`${init};while true do local _v={${reg(a)}(${reg(a + 1)},${reg(a + 2)})};${assign};if _v[1]==nil then break end;${reg(a + 2)}=_v[1]${body ? ';' + body : ''} end`)
+        }
+        q = exit
+        continue
+      }
+      if (op === (RegOp.FORPREP as number)) {
+        const last = q + 4 + b * 4
+        const loop = p.raw[last]
+        if (last <= q || last + 4 > to || p.raw[last + 1] !== a ||
+          (loop !== SYN.FORLOOP1 && loop !== (RegOp.FORLOOP as number)) ||
+          last + 4 + p.raw[last + 2]! * 4 !== q + 4) return null
+        const body = range(q + 4, last)
+        if (body === null) return null
+        const step = loop === SYN.FORLOOP1 ? '1' : reg(a + 2)
+        const inc = nativeArithmetic(renderCtx, 0, reg(a), step)
+        const init = nativeArithmetic(renderCtx, 1, reg(a), step)
+        const test = loop === SYN.FORLOOP1
+          ? compare(2, reg(a), reg(a + 1))
+          : `(0<${step} and ${compare(2, reg(a), reg(a + 1))}) or (not (0<${step}) and ${compare(2, reg(a + 1), reg(a))})`
+        parts.push(`${reg(a)}=${init};while true do ${reg(a)}=${inc};if not (${test}) then break end;${reg(a + 3)}=${reg(a)}${body ? ';' + body : ''} end`)
+        q = last + 4
+        continue
+      }
+      if (FUSED_JMP_OPS.has(op)) {
+        if (p.raw[q + 4] !== (RegOp.JMP as number)) return null
+        const fall = q + 8
+        const dest = fall + p.raw[q + 6]! * 4
+        if (dest < fall || dest > to) return null
+        let thenEnd = dest, join = dest
+        if (dest - 4 >= fall && p.raw[dest - 4] === (RegOp.JMP as number)) {
+          const target = dest + p.raw[dest - 2]! * 4
+          if (target > dest && target <= to) { thenEnd = dest - 4; join = target }
+        }
+        const yes = range(fall, thenEnd), no = range(dest, join)
+        if (yes === null || no === null) return null
+        const kind = op === (RegOp.FUSED_EQ_JMP as number) ? 0
+          : op === (RegOp.FUSED_LT_JMP as number) ? 1 : op === (RegOp.FUSED_LE_JMP as number) ? 2 : -1
+        const set = op === (RegOp.FUSED_TESTSET_JMP as number)
+        const test = kind >= 0 ? `${compare(kind, directOperand(b, ctx), directOperand(c, ctx))}~=(${a}~=0)`
+          : `(not ${reg(set ? b : a)})==(${c}~=0)`
+        const other = [set ? `${reg(a)}=${reg(b)}` : '', no].filter(Boolean).join(';')
+        const invert = makeRng(ctx.seed).fork(`branch-shape:${p.id}:${q}`).int(2) === 1
+        parts.push(invert
+          ? `if not (${test}) then ${other || 'do end'} else ${yes || 'do end'} end`
+          : `if ${test} then ${yes || 'do end'}${other ? ' else ' + other : ''} end`)
+        q = join
+        continue
+      }
+      return null
+    }
+    return parts.join(';')
+  }
+  const captured = new Set<number>()
+  for (const child of p.P) for (const u of child.U) if (u[0] === 1) captured.add(u[1]! + 1)
+  for (let start = 0; start < p.raw.length; start += 4) {
+    if (p.raw[start] !== (RegOp.FORPREP as number)) continue
+    const last = start + 4 + p.raw[start + 2]! * 4
+    if (last <= start || last >= p.raw.length || last - start > 1024) continue
+    const text = range(start, last + 4)
+    if (!text || !text.includes('while true do')) continue
+    const random = makeRng(ctx.seed).fork(`loop-registers:${p.id}:${start}`)
+    const regs = random.shuffle([...new Set([...text.matchAll(/st\.R\[(\d+)\]/g)].map(m => Number(m[1])).filter(r => !captured.has(r)))].sort((a, b) => a - b))
+    const aliases = new Map(regs.map((r, i) => [r, `_l${i + 1}`]))
+    const body = text.replace(/st\.R\[(\d+)\]/g, (m, r: string) => aliases.get(Number(r)) ?? m)
+    const decl = regs.length ? `local ${regs.map(r => aliases.get(r)).join(',')}=${regs.map(r => `st.R[${r}]`).join(',')};` : ''
+    const write = regs.map(r => `st.R[${r}]=${aliases.get(r)}`).join(';')
+    entries.push(`[${start + 1}]=function(st) ${decl}${[body, write, `st.ip=${last + 5}`].filter(Boolean).join(';')} end`)
+  }
+  return entries
+}
+
+function buildNativeControlLoops(p: ProtoPlan, ctx: Ctx): string[] {
+  if (ctx.level === 'debug') return []
+  const entries: string[] = []
+  const renderCtx = { ...ctx, opaqueNative: false }
+  const compare = (kind: number, a: string, b: string): string => `((${a})${['==', '<', '<='][kind]}(${b}))`
+  const reg = (i: number): string => `st.R[${i + 1}]`
+  for (let start = 0; start < p.raw.length; start += 4) {
+    if (p.raw[start] !== (RegOp.FORPREP as number)) continue
+    const last = start + 4 + p.raw[start + 2]! * 4
+    if (last <= start || last >= p.raw.length || last - start > 1024) continue
+    const lastOp = p.raw[last]!
+    if (lastOp !== SYN.FORLOOP1 && lastOp !== (RegOp.FORLOOP as number)) continue
+    if (p.raw[last + 1] !== p.raw[start + 1] || last + 4 + p.raw[last + 2]! * 4 !== start + 4) continue
+    const end = last + 4
+    const nodes = new Map<number, { text: string; targets: number[] }>()
+    const leaders = new Set<number>([start])
+    let hasControl = false
+    let valid = true
+    const transition = (targets: number[], text: string): { text: string; targets: number[] } => ({ text, targets })
+    for (let q = start; q < end;) {
+      const op = p.raw[q]!, a = p.raw[q + 1]!, b = p.raw[q + 2]!, c = p.raw[q + 3]!
+      let node: { text: string; targets: number[] }
+      const text = renderControlDirectOp(op, a, b, c, renderCtx)
+      if (text !== null) {
+        node = transition([], text)
+        nodes.set(q, node)
+        q += 4
+        continue
+      }
+      if (op === (RegOp.LOADBOOL as number)) {
+        node = transition([q + (c !== 0 ? 8 : 4)], `${reg(a)}=${b !== 0 ? 'true' : 'false'}`)
+        hasControl = true
+      } else if (op === (RegOp.JMP as number) || op === (RegOp.FORPREP as number)) {
+        const dest = q + 4 + b * 4
+        const prep = op === (RegOp.FORPREP as number) ? `${reg(a)}=${nativeArithmetic(renderCtx, 1, reg(a), reg(a + 2))}` : ''
+        node = transition([dest], prep)
+        if (q !== start) hasControl = true
+      } else if (op === SYN.FORLOOP1 || op === (RegOp.FORLOOP as number)) {
+        const dest = q + 4 + b * 4
+        const step = op === SYN.FORLOOP1 ? '1' : reg(a + 2)
+        const inc = nativeArithmetic(renderCtx, 0, reg(a), step)
+        const condition = op === SYN.FORLOOP1
+          ? compare(2, reg(a), reg(a + 1))
+          : `(0<${step} and ${compare(2, reg(a), reg(a + 1))}) or (not (0<${step}) and ${compare(2, reg(a + 1), reg(a))})`
+        node = transition([dest, q + 4], `${reg(a)}=${inc};${condition}`)
+        if (q !== last) hasControl = true
+      } else if (FUSED_JMP_OPS.has(op) || COND_BRANCHES.has(op)) {
+        const fused = FUSED_JMP_OPS.has(op)
+        if (fused && p.raw[q + 4] !== (RegOp.JMP as number)) { valid = false; break }
+        const kind = op === (RegOp.EQ as number) || op === (RegOp.FUSED_EQ_JMP as number) ? 0
+          : op === (RegOp.LT as number) || op === (RegOp.FUSED_LT_JMP as number) ? 1
+          : op === (RegOp.LE as number) || op === (RegOp.FUSED_LE_JMP as number) ? 2 : -1
+        const testSet = op === (RegOp.TESTSET as number) || op === (RegOp.FUSED_TESTSET_JMP as number)
+        const test = kind >= 0
+          ? `${compare(kind, directOperand(b, ctx), directOperand(c, ctx))}~=(${a}~=0)`
+          : `(not ${reg(testSet ? b : a)})==(${c}~=0)`
+        const fall = q + (fused ? 8 : 4)
+        const skip = q + 8 + (fused ? p.raw[q + 6]! * 4 : 0)
+        const move = testSet ? `${reg(a)}=${reg(b)};` : ''
+        node = transition([fused ? fall : q + 8, fused ? skip : fall], `@test:${test}|@move:${move}`)
+        hasControl = true
+      } else {
+        valid = false
+        break
+      }
+      if (node.targets.some(t => t < start || t > end || t % 4 !== 0)) { valid = false; break }
+      nodes.set(q, node)
+      for (const target of node.targets) if (target < end) leaders.add(target)
+      const next = q + (FUSED_JMP_OPS.has(op) ? 8 : 4)
+      if (next < end) leaders.add(next)
+      q = next
+    }
+    if (!valid || !hasControl) continue
+    if ([...leaders].some(t => !nodes.has(t))) continue
+    const ordered = [...leaders].sort((a, b) => a - b)
+    const random = makeRng(ctx.seed).fork(`control-loop:${p.id}:${start}`)
+    const ids = random.shuffle(ordered.map((_, i) => i + 1))
+    const idOf = new Map(ordered.map((q, i) => [q, ids[i]!]))
+    const destination = (q: number): string => q === end ? 'nil' : String(idOf.get(q)!)
+    const blocks: { id: number; text: string }[] = []
+    for (const leader of ordered) {
+      const parts: string[] = []
+      let q = leader
+      while (q < end) {
+        if (q !== leader && leaders.has(q)) { parts.push(`_pc=${destination(q)}`); break }
+        const node = nodes.get(q)
+        if (!node) { valid = false; break }
+        const op = p.raw[q]!
+        if (node.targets.length === 0) {
+          if (node.text) parts.push(node.text)
+          q += 4
+          continue
+        }
+        if (node.text.startsWith('@test:')) {
+          const split = node.text.indexOf('|@move:')
+          const test = node.text.slice(6, split)
+          const move = node.text.slice(split + 7)
+          parts.push(`if ${test} then _pc=${destination(node.targets[0]!)} else ${move}_pc=${destination(node.targets[1]!)} end`)
+        } else if (op === SYN.FORLOOP1 || op === (RegOp.FORLOOP as number)) {
+          const split = node.text.lastIndexOf(';')
+          parts.push(node.text.slice(0, split), `if ${node.text.slice(split + 1)} then ${reg(p.raw[q + 1]! + 3)}=${reg(p.raw[q + 1]!)};_pc=${destination(node.targets[0]!)} else _pc=${destination(node.targets[1]!)} end`)
+        } else {
+          if (node.text) parts.push(node.text)
+          parts.push(`_pc=${destination(node.targets[0]!)}`)
+        }
+        break
+      }
+      blocks.push({ id: idOf.get(leader)!, text: parts.join(';') })
+    }
+    if (!valid || blocks.some(b => b.text.includes('undefined'))) continue
+    const dispatch = random.shuffle(blocks).map((block, i) => `${i === 0 ? 'if' : 'elseif'} _pc==${block.id} then ${block.text}`).join(' ')
+    const captured = new Set<number>()
+    for (const child of p.P) for (const u of child.U) if (u[0] === 1) captured.add(u[1]! + 1)
+    const regs = random.shuffle([...new Set([...dispatch.matchAll(/st\.R\[(\d+)\]/g)].map(m => Number(m[1])).filter(r => !captured.has(r)))].sort((a, b) => a - b))
+    const aliases = new Map(regs.map((r, i) => [r, `_l${i + 1}`]))
+    const code = dispatch.replace(/st\.R\[(\d+)\]/g, (m, r: string) => aliases.get(Number(r)) ?? m)
+    const decl = regs.length ? `local ${regs.map(r => aliases.get(r)).join(',')}=${regs.map(r => `st.R[${r}]`).join(',')};` : ''
+    const write = regs.map(r => `st.R[${r}]=${aliases.get(r)}`).join(';')
+    const body = `${decl}local _pc=${idOf.get(start)};while _pc do ${code} else error("invalid state",0) end end;${write};st.ip=${end + 1}`
+    entries.push(`[${start + 1}]=function(st) ${body} end`)
+  }
+  return entries
+}
+
 function buildNativeNumericLoops(p: ProtoPlan, ctx: Ctx): string[] {
   const entries: string[] = []
   const R = 'st.R'
@@ -2545,7 +2988,8 @@ function buildNativeNumericLoops(p: ProtoPlan, ctx: Ctx): string[] {
     const optimized = combineProducerMove(instructions, ctx)
     const inductionUnmodified = !instructions.some(ins => writesRegister(ins[0]!, ins[1] ?? -1, ins[2] ?? 0, a + 3))
     const iReg = inductionUnmodified ? a + 3 : -1
-    const statements = renderOptimizedDirectOp(optimized, p, ctx, iReg)
+    const renderCtx = ctx.params.nativeLoops === 'opaque' ? { ...ctx, opaqueNative: true } : ctx
+    const statements = renderOptimizedDirectOp(optimized, p, renderCtx, iReg)
     let outputIUnobservedAfter = true
     for (let q = matching + 4; q < p.raw.length; q += 4) {
       const restOp = p.raw[q]!
@@ -2600,7 +3044,8 @@ function buildNativeNumericLoops(p: ProtoPlan, ctx: Ctx): string[] {
     }
     const body = [...(keepPrologue ? [prologue] : []), ...bodyStatements].join(';')
     const aliasedBody = body.split('st.K').join('_Kw')
-    const generated = `${hoistedDecl}local _Kw=st.K;for _i=${R}[${a + 1}],${R}[${a + 2}] do ${aliasedBody} end;${hoistedWriteback}st.ip=${matching + 4 + 1}`
+    const arithmetic = renderCtx.opaqueNative ? nativeArithmeticTable(ctx) : ''
+    const generated = `${arithmetic}${hoistedDecl}local _Kw=st.K;for _i=${R}[${a + 1}],${R}[${a + 2}] do ${aliasedBody} end;${hoistedWriteback}st.ip=${matching + 4 + 1}`
     entries.push(`[${forprepPos + 1}]=function(st) ${generated} end`)
   }
   return entries
@@ -2738,7 +3183,14 @@ function protoDigest(ctx: Ctx, pp: ProtoPlan): number {
   }
   for (const w of pp.bk) h = (h * mul + (w % mod)) % mod
   for (const v of pp.K) {
-    if (typeof v === 'number') { const sv = v > 2e9 ? 2e9 : v < -2e9 ? -2e9 : v; let contrib = Math.trunc(sv * 1048576) % mod; if (contrib < 0) contrib += mod; h = (h * mul + contrib) % mod }
+    const tag = v === null || v === undefined ? 0 : typeof v === 'number' ? 1 : typeof v === 'string' ? 2 : 3
+    h = (h * mul + tag) % mod
+    if (typeof v === 'string') h = (h * mul + v.length) % mod
+    if (typeof v === 'number') {
+      const bytes = new Uint8Array(8)
+      new DataView(bytes.buffer).setFloat64(0, v, true)
+      for (const byte of bytes) h = (h * mul + byte) % mod
+    }
     else if (typeof v === 'string') for (let i = 0; i < v.length; i++) h = (h * mul + (v.charCodeAt(i) & 0xFF)) % mod
     else if (typeof v === 'boolean') h = (h * mul + (v ? 1 : 0)) % mod
   }
@@ -2813,9 +3265,11 @@ function rankHotOps(protos: ProtoPlan[], count: number, ctx: Ctx): number[] {
       score.set(op, (score.get(op) ?? 0) + weight[i]!)
     }
   }
+  const tieOrder = makeRng(ctx.seed).fork('dispatch-ties').shuffle([...score.keys()])
+  const tieRank = new Map(tieOrder.map((op, index) => [op, index]))
   return [...score.entries()]
     .filter(([op]) => op !== (RegOp.CLOSEUPVAL as number) && emitOp(op, ctx) !== '')
-    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .sort((a, b) => b[1] - a[1] || tieRank.get(a[0])! - tieRank.get(b[0])!)
     .slice(0, count)
     .map(([op]) => op)
 }
@@ -2981,7 +3435,7 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
     const vdCEntries = makeRng(ctx.seed).fork('vcorder').shuffle(digestProtos.map(pp => `[${pp.id}]=${vdMask2(pp)}`))
     L.push(`local _vinit=${emitNumber(digestInit, constantRng(ctx.seed, 'digest-full-init', 0))}`)
   const dgp = digestParams(ctx.seed)
-  L.push(`local function _hproto(code,K,BK) local h=_vinit;for _i=1,#code do h=math.fmod(h*${dgp.mul}+math.fmod(code[_i],${dgp.mod}),${dgp.mod}) end;for _i=1,#BK do h=math.fmod(h*${dgp.mul}+math.fmod(BK[_i],${dgp.mod}),${dgp.mod}) end;for _i=1,#K do local kv=K[_i];local t=type(kv);if t=="number" then local sv=kv;if 2e9<sv then sv=2e9 elseif sv<-2e9 then sv=-2e9 end;local s=sv*1048576;local c=math.fmod(s<0 and -math.floor(-s) or math.floor(s),${dgp.mod});if c<0 then c=c+${dgp.mod} end;h=math.fmod(h*${dgp.mul}+c,${dgp.mod}) elseif t=="string" then for _j=1,#kv do h=math.fmod(h*${dgp.mul}+string.byte(kv,_j),${dgp.mod}) end elseif t=="boolean" then h=math.fmod(h*${dgp.mul}+(kv and 1 or 0),${dgp.mod}) end end;return h end;local _hpk={_hproto}`)
+  L.push(`local function _hproto(code,K,BK) local h=_vinit;for _i=1,#code do h=math.fmod(h*${dgp.mul}+math.fmod(code[_i],${dgp.mod}),${dgp.mod}) end;for _i=1,#BK do h=math.fmod(h*${dgp.mul}+math.fmod(BK[_i],${dgp.mod}),${dgp.mod}) end;for _i=1,#K do local kv=K[_i];local t=type(kv);local tag=t==type(0) and 1 or t==type('') and 2 or t==type(true) and 3 or 0;h=math.fmod(h*${dgp.mul}+tag,${dgp.mod});if tag==2 then h=math.fmod(h*${dgp.mul}+#kv,${dgp.mod}) end;if t=="number" then local lo,hi=0,0;if kv~=kv then hi=2146959360 elseif kv==math.huge or kv==-math.huge then hi=2146435072;if kv<0 then hi=hi+2147483648 end else local sign=kv<0 or (kv==0 and 1/kv<0);local m,e=math.frexp(math.abs(kv));if m~=0 then local f;if e> -1022 then hi=(e+1022)*1048576;f=(m*2-1)*4503599627370496 else f=math.ldexp(m,e+1074) end;local upper=math.floor(f/4294967296);hi=hi+upper;lo=f-upper*4294967296 end;if sign then hi=hi+2147483648 end end;for _j=1,4 do h=math.fmod(h*${dgp.mul}+lo%256,${dgp.mod});lo=math.floor(lo/256) end;for _j=1,4 do h=math.fmod(h*${dgp.mul}+hi%256,${dgp.mod});hi=math.floor(hi/256) end elseif t=="string" then for _j=1,#kv do h=math.fmod(h*${dgp.mul}+string.byte(kv,_j),${dgp.mod}) end elseif t=="boolean" then h=math.fmod(h*${dgp.mul}+(kv and 1 or 0),${dgp.mod}) end end;return h end;local _hpk={_hproto}`)
   const scrmWidth = [65521, 65519, 65497, 65479][makeRng(ctx.seed).fork('scrm').int(4)]!
   L.push(`local function _fold(code,BK,cdStart,cdPos,pid) code._d=true;local eff=0;local oe=0;local cb=-1;local sk=(_psList[_vdiX[pid]] or _S)%65536;for _di=cdStart,#code,4 do local blk=math.floor((_di-1)/64);if blk~=cb then cb=blk;eff=${ctx.names.bxor}(eff,BK[(blk%#BK)+1]);oe=(eff*${foldMul})%65536 end;code[_di]=${ctx.names.bxor}(code[_di],${ctx.names.bxor}(${ctx.names.bxor}(eff,sk),((_di-cdPos-1)*${foldMul})%65536));oe=(eff*${foldMul}+(_di-cdPos-1)*${foldAdd})%65536;local bsh=_di-cdPos;for _k=0,3 do if bsh+_k~=_di and code[bsh+_k]>=0 then code[bsh+_k]=${ctx.names.bxor}(code[bsh+_k],oe) end end end end;local function _scrm(code,cdStart) for _di=cdStart,#code,4 do code[_di]=${ctx.names.bxor}(code[_di],(_S%${scrmWidth})+1) end end;local function _ckf(code,BK,ka,kb,lop) local eff=0;local oe=0;local cb=-1;for _di=lop,#code,4 do local blk=math.floor((_di-1)/64);if blk~=cb then cb=blk;eff=${ctx.names.bxor}(eff,BK[(blk%#BK)+1]);oe=(eff*${foldMul})%65536 end;code[_di]=${ctx.names.bxor}(code[_di],${ctx.names.bxor}(${ctx.names.bxor}(${ctx.names.bxor}(eff,ka),kb),((_di-lop)*${foldMul})%65536));oe=(eff*${foldMul}+(_di-lop)*${foldAdd})%65536;local bs=_di-lop+1;for _k=0,3 do if bs+_k~=_di and code[bs+_k]>=0 then code[bs+_k]=${ctx.names.bxor}(code[bs+_k],oe) end end end end;local _hpk2={_fold,_scrm,_ckf,_kload,_eprobe,_egate}`)
   const revMap = new Map<number, number>()
@@ -3023,7 +3477,12 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
     ctx.sbBudget = Math.max(600, Math.min(8000, Math.floor((10000 * protoHotness(p)) / Math.max(1, totalHotness))))
     const sbEntries = superblockEntries(p, ctx)
     ctx.sbBudget = savedBudget
-    const nnEntries = [...buildNativeNumericLoops(p, ctx), ...buildNativeWhileLoops(p, ctx)]
+    const numericEntries = ctx.params.nativeLoops === false ? [] : buildNativeNumericLoops(p, ctx)
+    const numericKeys = new Set(numericEntries.map(e => e.match(/^\[(\d+)\]/)?.[1]))
+    const structuredEntries = ctx.params.nativeLoops === false ? [] : buildStructuredControlLoops(p, ctx).filter(e => !numericKeys.has(e.match(/^\[(\d+)\]/)?.[1]))
+    const structuredKeys = new Set(structuredEntries.map(e => e.match(/^\[(\d+)\]/)?.[1]))
+    const controlEntries = ctx.params.nativeLoops === false ? [] : buildNativeControlLoops(p, ctx).filter(e => !numericKeys.has(e.match(/^\[(\d+)\]/)?.[1]) && !structuredKeys.has(e.match(/^\[(\d+)\]/)?.[1]))
+    const nnEntries = [...numericEntries, ...structuredEntries, ...controlEntries, ...(ctx.params.nativeLoops === false || ctx.params.nativeLoops === 'opaque' ? [] : buildNativeWhileLoops(p, ctx))]
     const nnKeys = new Set(nnEntries.map(e => e.match(/^\[(\d+)\]/)?.[1]).filter(Boolean))
     const merged = [...sbEntries.filter(e => !nnKeys.has(e.match(/^\[(\d+)\]/)?.[1])), ...nnEntries]
     const joined = merged.join(',')
@@ -3044,7 +3503,7 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
   familyLines.push(`local _auxmT={function(st,_a,_b,_c) local _it=st.R[_a+1];if ${n.type}(_it)=="table" then local _ok,_mtv=${n.pcall}(${n.getmeta},_it);if _ok and ${n.type}(_mtv)=="table" and _mtv.__iter then st.R[_a+1],st.R[_a+2],st.R[_a+3]=_mtv.__iter(_it) else st.R[_a+1]=${n.next};st.R[_a+2]=_it;st.R[_a+3]=nil end end end,function(st,_a,_b,_c) local _vc=st.vac-st.np;if ((_vc)<(0)) then _vc=0 end;local _vt={function() for _i=1,_vc do st.R[_a+_i]=st.va[st.np+_i] end;st.top=_a+_vc end,function() for _i=1,_b-1 do st.R[_a+_i]=st.va[st.np+_i] end end};_vt[_b>0 and 2 or 1]() end,function(st,_a,_b,_c) local _f=st.R[_a+1];local _s=st.R[_a+2];local _v=st.R[_a+3];local _r={_f(_s,_v)};for _i=1,_c do st.R[_a+3+_i]=_r[_i] end;if not ((_r[1])==(nil)) then st.R[_a+3]=_r[1];st.ip=st.ip+4 end end,function(st,_a,_b,_c) local _t=st.R[_a+1];local _b2=_b;if ((_b2)<(1)) then _b2=st.top-(_a+1) end;local _base=_c-1;for _i=1,_b2 do _t[_base+_i]=st.R[_a+1+_i] end end};local function _auxm(st,_m,_a,_b,_c) return _auxmT[_m+1](st,_a,_b,_c) end`)
   familyLines.push(`local _brmT={function(st,_a,_b,_c) if (_rkv(st,_b)==_rkv(st,_c))~=(_a~=0) then st.ip=st.ip+4 end end,function(st,_a,_b,_c) if (_rkv(st,_b)<_rkv(st,_c))~=(_a~=0) then st.ip=st.ip+4 end end,function(st,_a,_b,_c) if (_rkv(st,_b)<=_rkv(st,_c))~=(_a~=0) then st.ip=st.ip+4 end end,function(st,_a,_b,_c) if (_rkv(st,_b)==_rkv(st,_c))~=(_a~=0) then st.ip=st.ip+4 else st.ip=st.ip+4+st.code[st.ip+st.l1-1]*4 end end,function(st,_a,_b,_c) if (_rkv(st,_b)<_rkv(st,_c))~=(_a~=0) then st.ip=st.ip+4 else st.ip=st.ip+4+st.code[st.ip+st.l1-1]*4 end end,function(st,_a,_b,_c) if (_rkv(st,_b)<=_rkv(st,_c))~=(_a~=0) then st.ip=st.ip+4 else st.ip=st.ip+4+st.code[st.ip+st.l1-1]*4 end end,function(st,_a,_b,_c) if (not st.R[_a+1])==(_c~=0) then st.ip=st.ip+4 else st.ip=st.ip+4+st.code[st.ip+st.l1-1]*4 end end,function(st,_a,_b,_c) if (not st.R[_b+1])==(_c~=0) then st.ip=st.ip+4 else st.R[_a+1]=st.R[_b+1];st.ip=st.ip+4+st.code[st.ip+st.l1-1]*4 end end,function(st,_a,_b,_c) st.ip=st.ip+_b*4 end,function(st,_a,_b,_c) if (not st.R[_a+1])==(_c~=0) then st.ip=st.ip+4 end end,function(st,_a,_b,_c) if (not st.R[_b+1])==(_c~=0) then st.ip=st.ip+4 else st.R[_a+1]=st.R[_b+1] end end};local function _brm(st,_m,_a,_b,_c) return _brmT[_m+1](st,_a,_b,_c) end`)
   familyLines.push(`local _specmT={function(st,_a,_b,_c) st.R[_a+1]=_rkv(st,_b)*_rkv(st,_c)+_rkv(st,st.code[st.ip+st.l0-1])*_rkv(st,st.code[st.ip+st.l1-1])+_rkv(st,st.code[st.ip+st.l2-1])*_rkv(st,st.code[st.ip+4+st.l0-1]);st.ip=st.ip+8 end,function(st,_a,_b,_c) local _z=st.code[st.ip+st.l0-1];local _r=st.code[st.ip+st.l1-1];local _sr=st.code[st.ip+st.l2-1];local _v=st.R[_sr+1](_rkv(st,_b)*_rkv(st,_b)+_rkv(st,_c)*_rkv(st,_c)+_rkv(st,_z)*_rkv(st,_z));local _hr=st.code[st.ip+4+st.l0-1];st.R[_a+1]=_hr~=0 and _v-_rkv(st,_r) or _v;st.ip=st.ip+8 end,function(st,_a,_b,_c) local _y=${n.floor}(_c/512);local _z=_c%512;st.R[_a+1]=st.R[_b+1]*st.R[_b+1]+st.R[_y+1]*st.R[_y+1]+st.R[_z+1]*st.R[_z+1];st.R[_a]=st.R[_a](st.R[_a+1]) end,function(st,_a,_b,_c) st.R[_a+1]=st.R[_b+1]*st.R[_b+1]+st.R[_c+1]*st.R[_c+1];st.R[_a]=st.R[_a](st.R[_a+1]) end};local function _specm(st,_m,_a,_b,_c) return _specmT[_m+1](st,_a,_b,_c) end`)
-  familyLines.push(`local _callmT={function(st,_a,_b,_c) local _f=st.R[_a+1];local _pt={function() return ${n.pack}(${n.pcall}(_f)) end,function() return ${n.pack}(${n.pcall}(_f,st.R[_a+2])) end,function() return ${n.pack}(${n.pcall}(_f,st.R[_a+2],st.R[_a+3])) end,function() return ${n.pack}(${n.pcall}(_f,${n.unpack}(st.R,_a+2,_a+_b))) end};local _r=_pt[_b>0 and (_b>3 and 4 or _b) or 4](_f);local _st2={function() for _i=1,_r.n do st.R[_a+_i]=_r[_i] end;st.top=_a+_r.n end,function() for _i=1,_c-1 do st.R[_a+_i]=_r[_i] end end};_st2[_c>0 and 2 or 1]() end,function(st,_a,_b,_c) local _f=st.R[_a+1];local _e=st.R[_a+2];local _xt={function() return ${n.pack}(${n.xpcall}(_f,_e)) end,function() return ${n.pack}(${n.xpcall}(_f,_e,st.R[_a+3])) end,function() return ${n.pack}(${n.xpcall}(_f,_e,${n.unpack}(st.R,_a+2,_a+_b))) end};local _r=_xt[_b<=2 and 1 or (_b>3 and 3 or 2)]();local _st2={function() for _i=1,_r.n do st.R[_a+_i]=_r[_i] end;st.top=_a+_r.n end,function() for _i=1,_c-1 do st.R[_a+_i]=_r[_i] end end};_st2[_c>0 and 2 or 1]() end,function(st,_a,_b,_c) local _f=st.R[_a+1];local _r=${n.pack}(_f(${n.unpack}(st.R,_a+2,_b>0 and _a+_b or st.top)));st.rv=_r;st.rf=5 end,function(st,_a,_b,_c) local _p=st.P[_b+1];if _p then local _nu={};local _ud=_p[${ctx.slotNames.U}];if _ud then for _ui,_d in ${n.ipairs}(_ud) do if _d[1]==1 then local _bx;for _oi=1,#st.open do if st.open[_oi][2]==_d[2]+1 then _bx=st.open[_oi];break end end;if not _bx then _bx={st.R,_d[2]+1};st.open[#st.open+1]=_bx end;_nu[_ui]=_bx else _nu[_ui]=st.U[_d[2]+1] end end end;local _nf;st.R[_a+1]=function(...) if _nf==nil then _nf=${n.nfn} and ${n.nfn}[_p[${ctx.slotNames.ID}]] end;if _nf then return _nf(_nu,...) end return st.run(_p[${ctx.slotNames.C}],_p[${ctx.slotNames.K}],_p[${ctx.slotNames.P}],_nu,{...},select("#",...),_p[${ctx.slotNames.MR}],_p[${ctx.slotNames.N}],_p[${ctx.slotNames.BK}],_p[${ctx.slotNames.ID}]) end end end};local function _callm(st,_m,_a,_b,_c) return _callmT[_m+1](st,_a,_b,_c) end`)
+  familyLines.push(`local _callmT={function(st,_a,_b,_c) local _f=st.R[_a+1];local _pt={function() return ${n.pack}(${n.pcall}(_f)) end,function() return ${n.pack}(${n.pcall}(_f,st.R[_a+2])) end,function() return ${n.pack}(${n.pcall}(_f,st.R[_a+2],st.R[_a+3])) end,function() return ${n.pack}(${n.pcall}(_f,${n.unpack}(st.R,_a+2,_a+_b))) end};local _r=_pt[_b>0 and (_b>3 and 4 or _b) or 4](_f);local _st2={function() for _i=1,_r.n do st.R[_a+_i]=_r[_i] end;st.top=_a+_r.n end,function() for _i=1,_c-1 do st.R[_a+_i]=_r[_i] end end};_st2[_c>0 and 2 or 1]() end,function(st,_a,_b,_c) local _f=st.R[_a+1];local _e=st.R[_a+2];local _xt={function() return ${n.pack}(${n.xpcall}(_f,_e)) end,function() return ${n.pack}(${n.xpcall}(_f,_e,st.R[_a+3])) end,function() return ${n.pack}(${n.xpcall}(_f,_e,${n.unpack}(st.R,_a+2,_a+_b))) end};local _r=_xt[_b<=2 and 1 or (_b>3 and 3 or 2)]();local _st2={function() for _i=1,_r.n do st.R[_a+_i]=_r[_i] end;st.top=_a+_r.n end,function() for _i=1,_c-1 do st.R[_a+_i]=_r[_i] end end};_st2[_c>0 and 2 or 1]() end,function(st,_a,_b,_c) local _f=st.R[_a+1];local _r=${n.pack}(_f(${n.unpack}(st.R,_a+2,_b>0 and _a+_b or st.top)));st.rv=_r;st.rf=5 end,function(st,_a,_b,_c) local _p=st.P[_b+1];if _p then local _nu={};local _ud=_p[${ctx.slotNames.U}];if _ud then for _ui,_d in ${n.ipairs}(_ud) do if _d[1]==1 then local _bx;for _oi=1,#st.open do if st.open[_oi][2]==_d[2]+1 then _bx=st.open[_oi];break end end;if not _bx then _bx={st.R,_d[2]+1};st.open[#st.open+1]=_bx end;_nu[_ui]=_bx else _nu[_ui]=st.U[_d[2]+1] end end end;local _nf;st.R[_a+1]=function(...) if _nf==nil then _nf=${n.nfn} and ${n.nfn}[_p[${ctx.slotNames.ID}]] end;if _nf then return _nf(_nu,...) end;local _id=_p[${ctx.slotNames.ID}];if _leafK[_id] then local _n=(_leafN[_id] or 0)+1;_leafN[_id]=_n;if _n%${Math.max(32, Math.floor(ctx.params.checkEvery / 4))}~=0 then if POISON.n~=0 then error("integrity",0) end;local _f=_leafP[_id][6];if _f then return _f(_leafK[_id],_nu,...) end;return _lrun(_id,_nu,...) end;_leafK[_id]=nil;_leafP[_id][5]=nil;_leafP[_id][6]=nil end;return st.run(_p[${ctx.slotNames.C}],_p[${ctx.slotNames.K}],_p[${ctx.slotNames.P}],_nu,{...},select("#",...),_p[${ctx.slotNames.MR}],_p[${ctx.slotNames.N}],_p[${ctx.slotNames.BK}],_p[${ctx.slotNames.ID}]) end end end};local function _callm(st,_m,_a,_b,_c) return _callmT[_m+1](st,_a,_b,_c) end`)
   const rfFns = [
     'function(st) return {n=0} end', 'function(st) return {n=1,st.rv1} end', 'function(st) return {n=2,st.rv1,st.rv2} end',
     'function(st) return {n=3,st.rv1,st.rv2,st.rv3} end', 'function(st) return st.rv end',
@@ -3061,35 +3520,47 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
     L.push(`local _sb0T={};for _p,_t in pairs(${n.SBS}) do local _c={};for _k,_v in pairs(_t) do _c[_k]=_v end;_sb0T[_p]=_c end`)
     L.push(`local _snT={${sbBranches.map(b => `[${b.id}]=${b.count}`).join(',')}}`)
   }
-  L.push(buildHandlers(ctx, enc, enc2, enc3))
+  L.push(buildHandlers(ctx, enc, enc2, enc3, protos))
   L.push(`${n.run}=function(${n.code},${n.K},${n.P},${n.U},${n.va},${n.vac},${n.mr},${n.np},${n.BK},${n.pid})`)
   L.push(`local _rb1=_metaT[${n.pid}][1] or 0;local ${n.R}=${n.create}((${n.mr}>0 and ${n.mr} or 1)+_rb1+(_metaT[${n.pid}][2] or 0))`)
   L.push(`for _i=1,${n.np} do ${n.R}[_rb1+_i]=${n.va}[_i] end`)
   L.push(`if ${n.pid}==${plan.id} then ${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}]=_rev;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+1]=_layT;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+2]=_vd;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+3]=_vdB;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+4]=_vdC end`)
   L.push(`local ${n.ip}=1;local ${n.A},${n.B},${n.Cv}=0,0,0;local ${n.rf}=0;local ${n.rv}=nil;local ${n.rv1},${n.rv2},${n.rv3}=nil,nil,nil;local ${n.top}=${n.mr}+_rb1;local ${n.open}={};local ${n.ic}={};local _oa={};local _l0,_l1,_l2,_lop=2,3,4,1`)
-  L.push(`local _st={R=${n.R},K=${n.K},code=${n.code},P=${n.P},U=${n.U},va=${n.va},vac=${n.vac},np=${n.np},ip=${n.ip},top=${n.top},rf=${n.rf},rv=${n.rv},rv1=${n.rv1},rv2=${n.rv2},rv3=${n.rv3},open=${n.open},ic=${n.ic},run=${n.run},l0=_l0,l1=_l1,l2=_l2,lop=_lop}`)
+  const stateInit = `if not _st then _st={R=${n.R},K=${n.K},code=${n.code},P=${n.P},U=${n.U},va=${n.va},vac=${n.vac},np=${n.np},ip=${n.ip},top=${n.top},rf=${n.rf},rv=${n.rv},rv1=${n.rv1},rv2=${n.rv2},rv3=${n.rv3},open=${n.open},ic=${n.ic},run=${n.run},l0=_l0,l1=_l1,l2=_l2,lop=_lop} end;`
+  L.push(`local _st`)
   if (ctx.params.shuffle && ctx.level !== 'debug') {
     const seedOff = ctx.seed % 100000
-    L.push(`local _layId=(${n.pid}*${layoutMul(ctx.seed)}+${layoutOff(ctx.seed)})%24;local _lt=_layT[_layId+1];_l0,_l1,_l2,_lop=_lt[1],_lt[2],_lt[3],_lt[4];_st.l0=_l0;_st.l1=_l1;_st.l2=_l2;_st.lop=_lop`)
+    L.push(`local _layId=(${n.pid}*${layoutMul(ctx.seed)}+${layoutOff(ctx.seed)})%24;local _lt=_layT[_layId+1];_l0,_l1,_l2,_lop=_lt[1],_lt[2],_lt[3],_lt[4]`)
   }
+  L.push(`local _di0,_di1,_di2,_dip=_l0-1,_l1-1,_l2-1,_lop-1`)
   L.push(`local _pm1=1+((${n.pid}*131+${n.BK}[1])%251)`)
   L.push(`local ${n.pacc}=0`)
-  L.push(`local function poison() POISON.n=(POISON.n+1)%1073741823;POISON.acc=(POISON.acc+${n.ip})%${ctx.params.prime};_pn=POISON.n;_S=(_S*33+POISON.n+${n.ip})%2147483647 end`)
   void kMax
   L.push(`local ${n.kl}=${n.K}`)
-  L.push(`local _rkx=function(x)if x>=${ctx.rkOffset} then return ${n.kl}[x-${ctx.rkOffset - 1}] else return ${n.R}[x+1] end end`)
+  const checkedRkxOps = new Set<number>()
+  const needsRkx = protos.some(p => {
+    for (let i = 0; i < p.raw.length; i += 4) {
+      const op = p.raw[i]!
+      if (checkedRkxOps.has(op)) continue
+      checkedRkxOps.add(op)
+      if (emitOp(op, ctx, 0).includes('_rkx(')) return true
+    }
+    return false
+  })
+  if (needsRkx) L.push(`local _rkx=function(x)if x>=${ctx.rkOffset} then return ${n.kl}[x-${ctx.rkOffset - 1}] else return ${n.R}[x+1] end end`)
   L.push(`_live[${n.pid}]=(_live[${n.pid}] or 0)+1`)
   if (ctx.params.fold) L.push(`if not ${n.code}._d then ${n.code}._d=true;local _gk=(((${n.code}._gn or 0)*${foldMul})%65536);local _sk=(_psList[_vdiX[${n.pid}]] or _S)%65536;local _eff=0;local _oe=0;local _cb=-1;for _di=_lop,#${n.code},4 do local _blk=math.floor((_di-1)/64);if _blk~=_cb then _cb=_blk;_eff=${n.bxor}(_eff,${n.BK}[(_blk%#${n.BK})+1]);_oe=(_eff*${foldMul})%65536 end;${n.code}[_di]=${n.bxor}(${n.code}[_di],${n.bxor}(${n.bxor}(${n.bxor}(_eff,_sk),_gk),((_di-_lop)*${foldMul})%65536));_oe=(_eff*${foldMul}+(_di-_lop)*${foldAdd})%65536;local _bs=_di-_lop+1;for _k=0,3 do if _bs+_k~=_di and ${n.code}[_bs+_k]>=0 then ${n.code}[_bs+_k]=${n.bxor}(${n.code}[_bs+_k],_oe) end end end end`)
-  if (ctx.level !== 'debug') L.push(`local _kfull;if type(${n.kl})=="string" then local _kix=_vdiX[${n.pid}];local _found=_vdK[_kix];if _found==false or _found==nil then local _ints=${n.kdec}_i(_kmrg(_vdkList[_kix],_vdsList[_kix]),(_hproto(${n.code},{},${n.BK})*31+${n.pid}*7919+${ctx.seed % seedSpaceFor(ctx.seed)}+${n.bxor}(${n.bxor}(${n.bxor}(_metaT[${n.pid}][7],_metaT[${n.pid}][8]),_metaT[${n.pid}][9]),(${n.pid}*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod})%${seedSpaceFor(ctx.seed)})%${seedSpaceFor(ctx.seed)},${n.BK},_metaT[${n.pid}][4]);_found={};do local _ip=1;local _in=0;while _ip<=#_ints do local _v;_v,_ip=${n.kdec}_p(_ints,_ip);_in=_in+1;_found[_in]=_v end end;_kfull=_found;_vdK[_kix]=_found;_vdrop();do local _kc2=0;local _kh2=0;for _q2 in pairs(_found) do _kc2=_kc2+1 end;for _q2=1,#_found do local _v2=_found[_q2];local _t2=type(_v2);if _t2=="number" then _kh2=(_kh2+_q2*(math.fmod(math.floor((_v2>2e9 and 2e9 or (_v2<-2e9 and -2e9 or _v2))*1000),${khP.mod})+1)*${khP.idx})%${khP.mod} elseif _t2=="string" then local _sv2=0;for _b2=1,#_v2 do _sv2=(_sv2*${khP.mul}+string.byte(_v2,_b2))%${khP.mod} end;_kh2=(_kh2+_q2*(_sv2+1)*${khP.idx})%${khP.mod} elseif _t2=="boolean" then _kh2=(_kh2+_q2*((_v2 and 1 or 0)+1)*${khP.idx})%${khP.mod} else _kh2=(_kh2+_q2*${khP.idx})%${khP.mod} end end;if _kc2~=_metaT[${n.pid}][5] or _kh2~=_metaT[${n.pid}][6] then _pf(${n.pid}) end end end;if POISON.n~=0 then for _si=1,#_found do local _sv=_found[_si];if type(_sv)=="string" then local _so={};for _sj=1,#_sv do _so[_sj]=string.char((string.byte(_sv,_sj)+_S)%256) end;_found[_si]=table.concat(_so) end end end;${n.kl}=_found;${n.K}=_found;_st.K=_found end;if not ${n.code}._checked then ${n.code}._checked=true;_eprobe(${n.pid});local _gp=${n.genv}[${emitString('string', constantRng(ctx.seed, 'entry-probe', 0), n.sd)}];if _gp and _gp[${emitString('byte', constantRng(ctx.seed, 'entry-probe', 1), n.sd)}]~=_hb then POISON.n=1;_pn=1;_S=(_S*33+${n.pid})%2147483647 end;local _vh=_hproto(${n.code},${n.kl},${n.BK});if _vh~=${n.bxor}(${n.bxor}(${n.bxor}(_metaT[${n.pid}][7],_metaT[${n.pid}][8]),_metaT[${n.pid}][9]),(${n.pid}*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod}) then POISON.n=1;_pn=1;_S=(_S*33+_vh+${n.pid})%2147483647;_scrm(${n.code},_lop) end end`)
+  if (ctx.level !== 'debug') L.push(`local _kfull;if type(${n.kl})=="string" then local _kix=_vdiX[${n.pid}];local _found=_vdK[_kix];if _found==false or _found==nil then local _ints=${n.kdec}_i(_kmrg(_vdkList[_kix],_vdsList[_kix]),(_hproto(${n.code},{},${n.BK})*31+${n.pid}*7919+${ctx.seed % seedSpaceFor(ctx.seed)}+${n.bxor}(${n.bxor}(${n.bxor}(_metaT[${n.pid}][7],_metaT[${n.pid}][8]),_metaT[${n.pid}][9]),(${n.pid}*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod})%${seedSpaceFor(ctx.seed)})%${seedSpaceFor(ctx.seed)},${n.BK},_metaT[${n.pid}][4]);_found={};do local _ip=1;local _in=0;while _ip<=#_ints do local _v;_v,_ip=${n.kdec}_p(_ints,_ip);_in=_in+1;_found[_in]=_v end end;_kfull=_found;_vdK[_kix]=_found;_vdrop();do local _kc2=0;local _kh2=0;for _q2 in pairs(_found) do _kc2=_kc2+1 end;for _q2=1,#_found do local _v2=_found[_q2];local _t2=type(_v2);if _t2=="number" then _kh2=(_kh2+_q2*(math.fmod(math.floor((_v2>2e9 and 2e9 or (_v2<-2e9 and -2e9 or _v2))*1000),${khP.mod})+1)*${khP.idx})%${khP.mod} elseif _t2=="string" then local _sv2=0;for _b2=1,#_v2 do _sv2=(_sv2*${khP.mul}+string.byte(_v2,_b2))%${khP.mod} end;_kh2=(_kh2+_q2*(_sv2+1)*${khP.idx})%${khP.mod} elseif _t2=="boolean" then _kh2=(_kh2+_q2*((_v2 and 1 or 0)+1)*${khP.idx})%${khP.mod} else _kh2=(_kh2+_q2*${khP.idx})%${khP.mod} end end;if _kc2~=_metaT[${n.pid}][5] or _kh2~=_metaT[${n.pid}][6] then _pf(${n.pid}) end end end;if POISON.n~=0 then for _si=1,#_found do local _sv=_found[_si];if type(_sv)=="string" then local _so={};for _sj=1,#_sv do _so[_sj]=string.char((string.byte(_sv,_sj)+_S)%256) end;_found[_si]=table.concat(_so) end end end;${n.kl}=_found;${n.K}=_found end;if not ${n.code}._checked then ${n.code}._checked=true;_eprobe(${n.pid});local _gp=${n.genv}[${emitString('string', constantRng(ctx.seed, 'entry-probe', 0), n.sd)}];if _gp and _gp[${emitString('byte', constantRng(ctx.seed, 'entry-probe', 1), n.sd)}]~=_hb then POISON.n=1;_pn=1;_S=(_S*33+${n.pid})%2147483647 end;local _vh=_hproto(${n.code},${n.kl},${n.BK});if _vh~=${n.bxor}(${n.bxor}(${n.bxor}(_metaT[${n.pid}][7],_metaT[${n.pid}][8]),_metaT[${n.pid}][9]),(${n.pid}*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod}) then POISON.n=1;_pn=1;_S=(_S*33+_vh+${n.pid})%2147483647;_scrm(${n.code},_lop) end end`)
+  if (ctx.level !== 'debug') L.push(`if _leafP[${n.pid}] and POISON.n==0 and ${n.code}._checked then local _lk={};for _i,_v in pairs(${n.kl}) do _lk[_i]=_v end;_leafK[${n.pid}]=_lk end`)
   if (sbActive) L.push(`local ${n.SB}=${n.SBS}[${n.pid}] or {}`)
   else L.push(`local ${n.SB}={}`)
   L.push(sbActive ? `local _sb0=_sb0T[${n.pid}] or {};local _sbi=nil` : `local _sb0={};local _sbi=nil`)
   if (sbActive) L.push(`local _sn=0;for _k,_v in pairs(${n.SB}) do _sn=_sn+1;if type(_v)~="function" or _sb0[_k]~=_v then POISON.n=1;_pn=1;_S=(_S*33+_k)%2147483647 end end;if _sn~=(_snT[${n.pid}] or 0) then POISON.n=1;_pn=1 end`)
   if (ctx.params.fold) L.push(`local ${n.ck}=${ctx.params.checkEvery};local _probe=nil`)
-  const rfLine = `if 0<${n.rf} then if POISON.n==0 then _live[${n.pid}]=_live[${n.pid}]-1;if _live[${n.pid}]==0 then _S=(_S*33+${n.pacc}+${n.pid})%2147483647 end;_st.rv=${n.rv};_st.rv1=${n.rv1};_st.rv2=${n.rv2};_st.rv3=${n.rv3};local _rr=_rfT[_rfP[${n.rf}]](_st);return ${n.unpack}(_rr,1,_rr.n) else error(_S,0) end end`
+  const rfLine = `if 0<${n.rf} then if POISON.n==0 then _live[${n.pid}]=_live[${n.pid}]-1;if _live[${n.pid}]==0 then _S=(_S*33+${n.pacc}+${n.pid})%2147483647 end;if ${n.rf}==1 then return elseif ${n.rf}==2 then return ${n.rv1} elseif ${n.rf}==3 then return ${n.rv1},${n.rv2} elseif ${n.rf}==4 then return ${n.rv1},${n.rv2},${n.rv3} else return ${n.unpack}(${n.rv},1,${n.rv}.n) end else error(_S,0) end end`
   const decodeLines: string[] = [
-    `local _op=${n.code}[${n.ip}+_lop-1];if _op==nil then _live[${n.pid}]=_live[${n.pid}]-1;if _live[${n.pid}]==0 then _S=(_S*33+${n.pacc}+${n.pid})%2147483647 end;return end`,
-    `${n.A}=${n.code}[${n.ip}+_l0-1];${n.B}=${n.code}[${n.ip}+_l1-1];${n.Cv}=${n.code}[${n.ip}+_l2-1];${n.ip}=${n.ip}+4;local _dop=_rev[${n.bxor}(_op,_pm1)]`,
+    `local _op=${n.code}[${n.ip}+_dip];if _op==nil then _live[${n.pid}]=_live[${n.pid}]-1;if _live[${n.pid}]==0 then _S=(_S*33+${n.pacc}+${n.pid})%2147483647 end;return end`,
+    `${n.A}=${n.code}[${n.ip}+_di0];${n.B}=${n.code}[${n.ip}+_di1];${n.Cv}=${n.code}[${n.ip}+_di2];${n.ip}=${n.ip}+4;local _dop=_rev[${n.bxor}(_op,_pm1)]`,
   ]
   let ckLine: string | null = null
   if (ctx.params.fold) {
@@ -3116,6 +3587,7 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
     ckLine = ckLine.slice(0, -3) + `;_yv=_yv+1;if ${16 + makeRng(ctx.seed).fork('rotstride').int(48)}<=_yv then _yv=0;_vri=_vri+1;if #_vdpList+1<=_vri then _vri=1 end;local _vcd=_vdcList[_vri];if not _vcd._d then _vcd._d=true;local _bk2=_vdbkList[_vri];local _gk2=(((_vcd._gn or 0)*${foldMul})%65536);local _sk2=(_psList[_vri] or _S)%65536;_ckf(_vcd,_bk2,_sk2,_gk2,_lop2) end;local _kk2=_vdK[_vri];if _kk2==false or _kk2==nil then local _ks=_vdkList[_vri];if type(_ks)=="string" then _kk2=${n.kdec}(_kmrg(_ks,_vdsList[_vri]),(_hproto(_vcd,{},_vdbkList[_vri])*31+_vdpList[_vri]*7919+${ctx.seed % seedSpaceFor(ctx.seed)}+${n.bxor}(${n.bxor}(${n.bxor}(_metaT[_vdpList[_vri]][7],_metaT[_vdpList[_vri]][8]),_metaT[_vdpList[_vri]][9]),(_vdpList[_vri]*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod})%${seedSpaceFor(ctx.seed)})%${seedSpaceFor(ctx.seed)},_vdbkList[_vri],_metaT[_vdpList[_vri]][4]) else _kk2=_ks end;if POISON.n~=0 and type(_kk2)=="table" then for _si=1,#_kk2 do local _sv=_kk2[_si];if type(_sv)=="string" then local _so={};for _sj=1,#_sv do _so[_sj]=string.char((string.byte(_sv,_sj)+_S)%256) end;_kk2[_si]=table.concat(_so) end end end;_vdK[_vri]=_kk2;_vdrop();do local _kc2=0;local _kh2=0;for _q2 in pairs(_kk2) do _kc2=_kc2+1 end;for _q2=1,#_kk2 do local _v2=_kk2[_q2];local _t2=type(_v2);if _t2=="number" then _kh2=(_kh2+_q2*(math.fmod(math.floor((_v2>2e9 and 2e9 or (_v2<-2e9 and -2e9 or _v2))*1000),${khP.mod})+1)*${khP.idx})%${khP.mod} elseif _t2=="string" then local _sv2=0;for _b2=1,#_v2 do _sv2=(_sv2*${khP.mul}+string.byte(_v2,_b2))%${khP.mod} end;_kh2=(_kh2+_q2*(_sv2+1)*${khP.idx})%${khP.mod} elseif _t2=="boolean" then _kh2=(_kh2+_q2*((_v2 and 1 or 0)+1)*${khP.idx})%${khP.mod} else _kh2=(_kh2+_q2*${khP.idx})%${khP.mod} end end;if _kc2~=_metaT[_vdpList[_vri]][5] or _kh2~=_metaT[_vdpList[_vri]][6] then _pf(_vdpList[_vri]) end end end;local _vh2=_hproto(_vcd,_kk2,_vdbkList[_vri]);if _vh2~=${n.bxor}(${n.bxor}(${n.bxor}(_metaT[_vdpList[_vri]][7],_metaT[_vdpList[_vri]][8]),_metaT[_vdpList[_vri]][9]),(_vdpList[_vri]*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod}) then POISON.n=1;_pn=1;_S=(_S*33+_vh2+_vdpList[_vri])%2147483647;_scrm(_vcd,1) end;if _vcd._d and not _vdh[_vdpList[_vri]] and (_live[_vdpList[_vri]] or 0)==0 then local _gk3=(((_vcd._gn or 0)+1)*${foldMul})%65536;local _bk3=_vdbkList[_vri];_ckf(_vcd,_bk3,_gk3,_S%65536,_lop2);_psList[_vri]=_S;_vcd._gn=(_vcd._gn or 0)+1;_vcd._d=false end;if not _vdh[_vdpList[_vri]] and (_live[_vdpList[_vri]] or 0)==0 and type(_vdsList[_vri])=="string" then local _wt=_vdK[_vri];if type(_wt)=="table" then local _wn=#_wt;for _wi=1,_wn do _wt[_wi]=nil end;_vdK[_vri]=false;_vdN=_vdN-1 end end;end;_sbi=next(_sb0,_sbi);if _sbi==nil then _sbi=next(_sb0) end;if _sbi and ${n.SB}[_sbi]~=_sb0[_sbi] then POISON.n=1;_pn=1;_S=(_S*33+_sbi)%2147483647 end end`
   }
   if (ckLine) {
+    ckLine = ckLine.replace('poison()', `do POISON.n=(POISON.n+1)%1073741823;POISON.acc=(POISON.acc+${n.ip})%${ctx.params.prime};_pn=POISON.n;_S=(_S*33+POISON.n+${n.ip})%2147483647 end`)
     const vcdStart = ctx.params.shuffle && ctx.level !== 'debug' ? `_layT[((_vdpList[_vri]*${layoutMul(ctx.seed)}+${layoutOff(ctx.seed)})%24)+1][4]` : '1'
     const bx = ctx.names.bxor
     ckLine = ckLine.replace('local _vcd=_vdcList[_vri];', `local _vcd=_vdcList[_vri];local _lop2=${vcdStart};`)
@@ -3139,25 +3611,26 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
   const hotSet = new Set(ranked.slice(0, 24))
   const arithFamily = new Set<number>([RegOp.ADD as number, RegOp.SUB as number, RegOp.MUL as number, RegOp.DIV as number, RegOp.MOD as number, RegOp.POW as number, RegOp.IDIV as number, RegOp.UNM as number, RegOp.NOT as number, RegOp.LEN as number, RegOp.MOVE as number, RegOp.LOADK as number, RegOp.GETTABLE as number, RegOp.LOADK_IDX as number, RegOp.EQ as number, RegOp.LT as number, RegOp.LE as number, RegOp.FUSED_EQ_JMP as number, RegOp.FUSED_LT_JMP as number, RegOp.FUSED_LE_JMP as number, RegOp.CALL1 as number, RegOp.CALL2 as number, RegOp.CALL3 as number, SYN.CALL1, SYN.CALL2, SYN.CALL3, SYN.CALLN, RegOp.GETGLOBAL as number, RegOp.SETGLOBAL as number, RegOp.GETUPVAL as number, RegOp.SETUPVAL as number, RegOp.SETTABLE as number, SYN.RET0, SYN.RET1, SYN.RETN, RegOp.LOADNIL as number, RegOp.LOADBOOL as number, RegOp.LOADKX as number, RegOp.NEWTABLE as number, RegOp.SETLIST as number, RegOp.SELF as number, RegOp.CONCAT as number, RegOp.JMP as number, RegOp.TEST as number, RegOp.TESTSET as number, RegOp.FUSED_TEST_JMP as number, RegOp.FUSED_TESTSET_JMP as number, RegOp.TAILCALL as number, RegOp.PCALL as number, RegOp.XPCALL as number, RegOp.FORPREP as number, RegOp.FORLOOP as number, SYN.FORLOOP1, RegOp.TFORLOOP as number, RegOp.ITERPREP as number, RegOp.VARARG as number, RegOp.DOT3 as number, RegOp.SDF_R as number, SYN.SQRT2, SYN.SQRT3])
   const useThird = ctx.level === 'max'
-  const clauses = ordered.flatMap(op => hotSet.has(op) ? [
-    `_dop==${op} then ${emitOp(op, ctx, 0)}`,
-  ] : [
-    `_dop==${op} then ${emitOp(op, ctx, 0)}`,
-  ])
-  clauses.push(`_dop==${RegOp.NOP as number} then`)
-  const cacheAssigns: string[] = []
-  const cachedClauses = clauses.map(cl => cl.replace(/_op==(_e[123]\[\d+\])/g, m => {
-    if (cacheAssigns.length >= 24) return m
-    cacheAssigns.push(m.slice(5))
-    return `_op==_c${cacheAssigns.length - 1}`
-  }))
-  if (cacheAssigns.length > 0) L.push(`local ${cacheAssigns.map((a, i) => `_c${i}=${a}`).join(';')}`)
   const handlerMod = [251, 257, 263, 269][makeRng(ctx.seed).fork('handlermod').int(4)]!
-  const clausesLine = `if ${cachedClauses.join(' elseif ')} else local _h=(_metaT[${n.pid}][3] and ${n.H}_d or ${n.H})[${n.bxor}(_op,_pm1)%${handlerMod}];if _h then _st.A=${n.A};_st.B=${n.B};_st.ip=${n.ip};_st.top=${n.top};_h(_st);${n.ip}=_st.ip;${n.top}=_st.top;${n.rf}=_st.rf;${n.rv}=_st.rv;${n.rv1}=_st.rv1;${n.rv2}=_st.rv2;${n.rv3}=_st.rv3 else return end end`
-  const bodyLines = [...decodeLines, ...(ckLine ? [ckLine] : []), clausesLine]
+  const fallback = `local _h=(_metaT[${n.pid}][3] and ${n.H}_d or ${n.H})[${n.bxor}(_op,_pm1)%${handlerMod}];if _h then ${stateInit}_st.A=${n.A};_st.B=${n.B};_st.ip=${n.ip};_st.top=${n.top};_h(_st);${n.ip}=_st.ip;${n.top}=_st.top;${n.rf}=_st.rf;${n.rv}=_st.rv;${n.rv1}=_st.rv1;${n.rv2}=_st.rv2;${n.rv3}=_st.rv3 else return end`
+  const hotCount = Math.min(16, ordered.length)
+  const cold = [...ordered.slice(hotCount), RegOp.NOP as number].sort((a, b) => a - b)
+  const dispatchTree = (ops: number[]): string => {
+    if (ops.length <= 4) {
+      const leaves = ops.map(op => `_dop==${op} then ${op === (RegOp.NOP as number) ? '' : emitOp(op, ctx, 0)}`)
+      return `if ${leaves.join(' elseif ')} else ${fallback} end`
+    }
+    const mid = Math.floor(ops.length / 2)
+    return `if (_dop or -1)<${ops[mid]} then ${dispatchTree(ops.slice(0, mid))} else ${dispatchTree(ops.slice(mid))} end`
+  }
+  const coldDispatch = dispatchTree(cold)
+  const dispatchLine = hotCount
+    ? `if ${ordered.slice(0, hotCount).map(op => `_dop==${op} then ${emitOp(op, ctx, 0)}`).join(' elseif ')} else ${coldDispatch} end`
+    : coldDispatch
+  const bodyLines = [...decodeLines, ...(ckLine ? [ckLine] : []), dispatchLine]
   L.push(`while true do`)
   L.push(rfLine)
-  if (sbActive) L.push(`local _sb=${n.SB}[${n.ip}];if _sb then _st.ip=${n.ip};_st.top=${n.top};_sb(_st);${n.ip}=_st.ip;${n.top}=_st.top else`)
+  if (sbActive) L.push(`local _sb=${n.SB}[${n.ip}];if _sb then ${stateInit}_st.ip=${n.ip};_st.top=${n.top};_sb(_st);${n.ip}=_st.ip;${n.top}=_st.top else`)
   for (const bl of bodyLines) L.push(bl)
   L.push(sbActive ? `end;end` : `end`)
   L.push(`end`)
@@ -4231,7 +4704,8 @@ function hybridNativeFunction(p: ProtoPlan, name: string, ctx: Ctx, funcs: Map<n
         succOf.set(rec.id, { kind: 'return' })
       } else if (op === (RegOp.FORPREP as number) && prepFor.has(rec.id)) {
         succOf.set(rec.id, { kind: 'jump', to: prepFor.get(rec.id)! })
-      } else if (op === (RegOp.FORPREP as number) || op === (RegOp.FORLOOP as number) || op === SYN.FORLOOP1 || op === (RegOp.TFORLOOP as number)) {
+      } else if (op === (RegOp.FORPREP as number) || op === (RegOp.FORLOOP as number) || op === SYN.FORLOOP1 || op === (RegOp.TFORLOOP as number)) {
+
         return null
       } else if (op === (RegOp.LOADBOOL as number) && c !== 0) {
         succOf.set(rec.id, { kind: 'jump', to: toBlock(lo + 8) })
@@ -5208,11 +5682,17 @@ function wrapSingleReturn(body: string, method: string, fields: string[] = [], c
   return `return setmetatable({${fieldText}${method}=${methodFn}},{}):${method}()(...)`
 }
 
+function randomBuildSeed(): number {
+  const cryptoApi = globalThis.crypto
+  if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function') throw new Error('Secure randomness is unavailable; provide an explicit VM seed')
+  return cryptoApi.getRandomValues(new Uint32Array(1))[0]!
+}
+
 export function generateVM2(chunk: RegBytecodeChunk, options: VM2Options = {}): string {
   codeArithUsed = false
   poolArithUsed = false
   const level = options.level ?? 'normal'
-  const seed = (options.seed ?? 0x9e3779b9) >>> 0
+  const seed = (options.seed ?? randomBuildSeed()) >>> 0
   configureStringCodec(seed)
   const rng = makeRng(seed)
   const names = makeNames(level, rng.fork('names'))
@@ -5232,11 +5712,12 @@ export function generateVM2(chunk: RegBytecodeChunk, options: VM2Options = {}): 
       fold: options.fold ?? level !== 'debug',
       hotChain: options.hotChain ?? true,
       shuffle,
-      superblockMax: 0,
+      superblockMax: options.superblockMax ?? 0,
       prime: 251 + planRng.int(6),
       checkEvery: 64 * (8 + planRng.int(8)) * (options.checkScale ?? 1),
       hotOps: [],
       lua51: options.lua51 ?? false,
+      nativeLoops: options.nativeLoops,
     },
     foldMul: (((seed ^ 0x45d9f3b) >>> 0) % 20000) * 2 + 10001,
     foldAdd: (((seed ^ 0x119de1f3) >>> 0) % 251) + 7,

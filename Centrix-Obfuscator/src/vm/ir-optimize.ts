@@ -12,7 +12,6 @@ function optimizeChunk(chunk: RegBytecodeChunk): number {
     const b = code[i + 2] ?? 0
     const c = code[i + 3] ?? 0
     if (op === RegOp.MOVE && a === b) { removed++; i += size; continue }
-    if (op === RegOp.LOADNIL && b === 0) { removed++; i += size; continue }
     out.push(op, a, b, c)
     i += size
   }
