@@ -37,6 +37,11 @@ test('generated temporary identifiers are shuffled', () => {
   }
 })
 
+test('unseeded builds use fresh per-build randomness', () => {
+  const renderUnseeded = () => generateVM2(regCompile(ast('return 7')), { level: 'max' })
+  assert.notEqual(renderUnseeded(), renderUnseeded())
+})
+
 test('shuffling preserves custom __iter dispatch', async () => {
   const source = `
     local t={}
