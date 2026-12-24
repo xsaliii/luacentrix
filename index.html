@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="preload" href="/fonts/satoshi-variable.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high" />
+  <link rel="stylesheet" href="/fonts/font.css" />
+    <meta name="color-scheme" content="light dark" />
+    <link id="app-favicon" rel="icon" type="image/png" sizes="256x256" href="/favicon-light.png?v=3" />
+    <script>try{var d=window.matchMedia('(prefers-color-scheme: dark)').matches;var l=document.getElementById('app-favicon');if(l)l.href=d?'/favicon-dark.png?v=3':'/favicon-light.png?v=3';var m=document.cookie.match(/(?:^|; )lc_theme=([^;]+)/);if(m){var t=decodeURIComponent(m[1]);var r=t==='system'?(d?'dark':'light'):t;if(r==='light'||r==='dark'||r==='crimson'||r==='graphite'){document.documentElement.dataset.theme=r;document.documentElement.style.colorScheme=r==='light'?'light':'dark'}}}catch(e){}</script>
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#080A0B" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#FFFFFF" />
+    <meta name="robots" content="index, follow" />
+    <meta name="description" content="LuaCentrix — protect and monetize your Roblox Luau scripts with keys, HWID locking and layered obfuscation." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="LuaCentrix" />
+    <meta property="og:title" content="LuaCentrix — Protect and monetize your Luau scripts" />
+    <meta property="og:description" content="Manage projects, control access with keys and HWID tools, and harden your Luau with a stackable obfuscation engine." />
+    <meta property="og:url" content="https://getcentrix.online/" />
+    <meta property="og:image" content="https://getcentrix.online/logo.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="LuaCentrix — Protect and monetize your Luau scripts" />
+    <meta name="twitter:description" content="Keys, HWID binding, checkpoints and layered Luau obfuscation in one workspace." />
+    <link rel="canonical" href="https://getcentrix.online/" />
+    <title>LuaCentrix — Ship the build, not the source</title>
+    <script type="application/ld+json">
+      {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"What is LuaCentrix?","acceptedAnswer":{"@type":"Answer","text":"LuaCentrix is a workspace to manage, protect, and monetize Luau scripts with keys, HWID controls, and layered obfuscation."}},{"@type":"Question","name":"Is obfuscated code guaranteed to be unrecoverable?","acceptedAnswer":{"@type":"Answer","text":"No. Obfuscation raises reverse-engineering cost and LuaCentrix validates generated output, but no obfuscation is a guarantee. Always test in your target runtime."}},{"@type":"Question","name":"Does obfuscated code still run?","acceptedAnswer":{"@type":"Answer","text":"The engine validates source and generated Luau syntax during processing and is designed to produce executable output when the input is compatible."}}]}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
