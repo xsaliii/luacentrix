@@ -1,0 +1,47 @@
+name = "luacentrix-api"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "../dist"
+not_found_handling = "single-page-application"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/l/*", "/p/*", "/reward/*", "/get/*", "/getkey", "/getkey/*", "/go/*", "/keyui/*", "/keyui-template", "/keyui-icon/*", "/lib/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "luacentrix"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[[durable_objects.bindings]]
+name = "RATE_LIMITER"
+class_name = "RateLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RateLimiter"]
+
+[vars]
+OWNER_DISCORD_ID = "849513829527453746,710731327611207692"
+ALLOWED_ORIGIN = "https://getcentrix.online, https://www.getcentrix.online, https://lua.getcentrix.online"
+REQUIRE_VERIFY = "true"
+
+[[routes]]
+pattern = "getcentrix.online"
+zone_name = "getcentrix.online"
+custom_domain = true
+
+[[routes]]
+pattern = "www.getcentrix.online"
+zone_name = "getcentrix.online"
+custom_domain = true
+
+[[routes]]
+pattern = "lua.getcentrix.online"
+zone_name = "getcentrix.online"
+custom_domain = true
