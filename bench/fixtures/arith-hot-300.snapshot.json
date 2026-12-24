@@ -1,0 +1,18 @@
+{
+  "workload": "synthetic-arith-hot-300",
+  "original300MsWorkload": false,
+  "verifiedOriginal300MsWorkload": false,
+  "baselineStable": false,
+  "runtime": {
+    "package": "luau-web",
+    "version": "1.5.1",
+    "pinned": true
+  },
+  "sourceSha256": "d80e780d236ebb3bd4b1d73c0b75cf2db3157a3e8a09c1cda187e35167eb1f56",
+  "printedOutput": "acc,328559948200028\nxs,82140053649996.5000\ntotal,164953797",
+  "printedOutputSha256": "c85136d8f5597a1db3161fa2e053c2e5d6a2b75229da0e8d3dacc0ab78828152",
+  "printedOutputEqualityVerified": true,
+  "sourceOrigin": "reproducible inner-loop scaling of bench/fixtures/arith-hot.lua",
+  "originalInnerIterations": 400000,
+  "scaledInnerIterations": 14800000
+}

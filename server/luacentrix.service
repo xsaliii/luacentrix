@@ -1,0 +1,25 @@
+[Unit]
+Description=LuaCentrix API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=luacentrix
+Group=luacentrix
+WorkingDirectory=/var/www/luacentrix/backend
+EnvironmentFile=/etc/luacentrix/env
+Environment=NODE_OPTIONS=--max-old-space-size=384
+ExecStart=/usr/bin/node /var/www/luacentrix/backend/server.mjs
+Restart=always
+RestartSec=2
+MemoryMax=512M
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/www/luacentrix/data
+
+[Install]
+WantedBy=multi-user.target

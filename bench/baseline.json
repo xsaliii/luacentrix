@@ -1,0 +1,23 @@
+{
+  "machine": {
+    "hostname": "Saliii",
+    "platform": "win32",
+    "release": "10.0.26300",
+    "cpu": "13th Gen Intel(R) Core(TM) i5-1335U",
+    "cores": 12
+  },
+  "date": "2026-12-19T18:11:41.083Z",
+  "fixture": "arith-hot",
+  "profile": "medium",
+  "seed": 1,
+  "runs": 30,
+  "warmup": 5,
+  "bytes": 32787,
+  "artifactSha": "9c4e93b7e1689602f1e517a302d92698243fb5a4f7dd38c5ff2b7881935e119e",
+  "genMs": 150.4,
+  "nativeMs": 52.269,
+  "obfMs": 116.149,
+  "ratio": 2.22,
+  "stdoutEqual": true,
+  "error": ""
+}

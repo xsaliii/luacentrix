@@ -1,0 +1,49 @@
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		X-Permitted-Cross-Domain-Policies "none"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn.discordapp.com; font-src 'self'; connect-src 'self' https://getcentrix.online https://www.getcentrix.online https://lua.getcentrix.online https://discord.com; worker-src 'self' blob:; manifest-src 'self'; media-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+	}
+}
+
+getcentrix.online, www.getcentrix.online, lua.getcentrix.online {
+	tls /etc/luacentrix/certs/origin.pem /etc/luacentrix/certs/origin.key
+	encode gzip zstd
+	header -Server
+	@blocked path /_headers /_redirects
+	handle @blocked {
+		respond "" 404
+	}
+	@backend path /api/* /l/* /p/* /reward/* /get/* /getkey /getkey/* /go/* /keyui/* /keyui-template /keyui-icon/* /lib/*
+	handle @backend {
+		reverse_proxy 127.0.0.1:3000 {
+			header_up Host {host}
+		}
+	}
+	@sw path /sw.js
+	handle @sw {
+		import security_headers
+		header Cache-Control "no-cache, no-store, must-revalidate"
+		root * /var/www/luacentrix/dist
+		file_server
+	}
+	handle /assets/* {
+		import security_headers
+		header Cache-Control "public, max-age=31536000, immutable"
+		root * /var/www/luacentrix/dist
+		file_server
+	}
+	handle {
+		import security_headers
+		header Cache-Control "no-cache"
+		root * /var/www/luacentrix/dist
+		try_files {path} /index.html
+		file_server
+	}
+}
