@@ -413,6 +413,11 @@ function poolAdd(seed: number): number {
   return (((seed ^ 0x1b873593) >>> 0) % 127) + 17
 }
 
+function poolFeedbackParams(seed: number): { mul: number; add: number } {
+  const rng = makeRng(seed).fork('pool-feedback')
+  return { mul: 2 * (8 + rng.int(56)) + 1, add: rng.int(257) + 17 }
+}
+
 function poolSeed(seed: number, pid: number): number {
   return ((seed % POOL_MOD) + pid * 7919) % POOL_MOD
 }
@@ -423,9 +428,12 @@ function encryptStream(stream: number[], seed: number, bk: number[], buildSeed =
   let st = ((seed % mod) + mod) % mod
   const mul = poolMul(buildSeed)
   const add = poolAdd(buildSeed)
+  const fb = poolFeedbackParams(buildSeed)
   return stream.map((v, i) => {
     st = (st * mul + bk[i % bk.length]! + i * add) % mod
-    return (v + st) % mod
+    const c = (v + st) % mod
+    st = (c * fb.mul + fb.add) % mod
+    return c
   })
 }
 
@@ -508,7 +516,7 @@ function encodeConstPool(K: Constant[], seed?: number, bk?: number[], buildSeed?
   return encodeCodeString(stream)
 }
 
-function constPoolDecoderLua(name: string, codeDec: string, mul: number, add: number, tagMap: number[] = [0, 1, 2, 3, 4, 5, 6, 7], mod = POOL_MOD, familySeed = 0): string {
+function constPoolDecoderLua(name: string, codeDec: string, mul: number, add: number, tagMap: number[] = [0, 1, 2, 3, 4, 5, 6, 7], mod = POOL_MOD, familySeed = 0, fbMul = 1, fbAdd = 0): string {
   const fp = familyParams(familySeed)
   const th = [
     `[${tagMap[0]! + 1}]=function(t,i) return nil,i end`,
@@ -520,7 +528,7 @@ function constPoolDecoderLua(name: string, codeDec: string, mul: number, add: nu
   ].join(',')
   const intsName = `${name}_i`
   const partName = `${name}_p`
-  return `local _tn={[${tagMap[5]!}]=true};local _th={${th}} local function ${intsName}(s,seed,bk,pmod) local _md=pmod or ${mod};local ints=${codeDec}(s) if bk and #bk>0 then local st=(seed or 0)%_md;local bl=#bk;for j=1,#ints do st=(st*${mul}+bk[(j-1)%bl+1]+(j-1)*${add})%_md;ints[j]=(ints[j]-st)%_md end end return ints end local function ${partName}(ints,i) local tag=ints[i];i=i+1;local _h=_th[tag+1];if _h then return _h(ints,i) end local len=ints[i];i=i+1;local bytes={};for j=1,len do bytes[j]=string.char(ints[i]);i=i+1 end local str=table.concat(bytes);return (_tn[tag] and tonumber(str) or str),i end local function ${name}(s,seed,bk,pmod) local ints=${intsName}(s,seed,bk,pmod);local t={};local i=1;local n=0;while i<=#ints do local v;v,i=${partName}(ints,i);n=n+1;t[n]=v end;return t end`
+  return `local _tn={[${tagMap[5]!}]=true};local _th={${th}} local function ${intsName}(s,seed,bk,pmod) local _md=pmod or ${mod};local ints=${codeDec}(s) if bk and #bk>0 then local st=(seed or 0)%_md;local bl=#bk;for j=1,#ints do st=(st*${mul}+bk[(j-1)%bl+1]+(j-1)*${add})%_md;local c=ints[j];ints[j]=(c-st)%_md;st=(c*${fbMul}+${fbAdd})%_md end end return ints end local function ${partName}(ints,i) local tag=ints[i];i=i+1;local _h=_th[tag+1];if _h then return _h(ints,i) end local len=ints[i];i=i+1;local bytes={};for j=1,len do bytes[j]=string.char(ints[i]);i=i+1 end local str=table.concat(bytes);return (_tn[tag] and tonumber(str) or str),i end local function ${name}(s,seed,bk,pmod) local ints=${intsName}(s,seed,bk,pmod);local t={};local i=1;local n=0;while i<=#ints do local v;v,i=${partName}(ints,i);n=n+1;t[n]=v end;return t end`
 }
 
 function codeDecoderLua(name: string, useArith: boolean): string {
@@ -557,6 +565,9 @@ interface Names {
   sball: string; pid: string; poison: string; POISON: string; sd: string; nn: string; ck: string
   nnum: string; decoderTable: string; decoderKey: string; decoderOutput: string; decoderIndex: string
   nfn: string; codeDec: string; bkT: string; hostT: string; kdec: string; genvTop: string
+  probeStrings: string
+  empty: string; needOpen: string; needIc: string
+  drevCache: string; freezeFn: string; isFrozenFn: string
 }
 
 interface Ctx {
@@ -695,6 +706,9 @@ function makeNames(level: VM2Level, rng: Rng): Names {
     sball: fresh(), pid: fresh(), poison: fresh(), POISON: fresh(), sd: fresh(), nnum: fresh(), nn: fresh(), ck: fresh(), nfn: fresh(),
     decoderTable: fresh(), decoderKey: fresh(), decoderOutput: fresh(), decoderIndex: fresh(),
     codeDec: fresh(), bkT: fresh(), hostT: fresh(), kdec: fresh(), genvTop: fresh(),
+    probeStrings: fresh(),
+    empty: fresh(), needOpen: fresh(), needIc: fresh(),
+    drevCache: fresh(), freezeFn: fresh(), isFrozenFn: fresh(),
   }
   return __names
 }
@@ -3366,6 +3380,7 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
   L.push(`local ${n.pcall}=${hv('pcall', 'pcall')};local ${n.xpcall}=${hv('xpcall', 'xpcall')};local ${n.select}=${hv('select', 'select')};local ${n.type}=${hv('type', 'type')}`)
   L.push(`local ${n.concat}=${hv('concat', 'table.concat')};local ${n.floor}=${hv('floor', 'math.floor')};local ${n.ipairs}=${hv('ipairs', 'ipairs')};local ${n.tostring}=${hv('tostring', 'tostring')}`)
   L.push(`local ${n.rawget}=${hv('rawget', 'rawget')};local ${n.setmeta}=${hv('setmeta', 'setmetatable')};local ${n.getmeta}=${hv('getmeta', 'getmetatable')};local ${n.next}=${hv('next', 'next')};local ${n.substr}=${hv('substr', 'string.sub')}`)
+  L.push(`local ${n.freezeFn}=table and table.freeze;local ${n.isFrozenFn}=table and table.isfrozen`)
   L.push(slotDecls(ctx.slots, ctx.slotNames))
   L.push(`local ${n.genv}=(function() local a=type(getfenv)=="function" and getfenv(0) or nil if a and a.pcall then return a end local b=type(getgenv)=="function" and getgenv() or nil if b and b.pcall then return b end return _G end)()`)
   L.push(`local ${n.env}=setmetatable({},{__index=function(_,k) local v=${n.genv}[k]; if v~=nil then return v end; local g=(type(getfenv)=="function" and getfenv(0)) or _G; return g[k] end,__newindex=function(t,k,v) rawset(t,k,v) end})`)
@@ -3481,7 +3496,7 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
   }
   L.push(`local _vdh={${[...(ctx.hybrid?.nativeFns.keys() ?? [])].map(id => `[${id}]=true`).join(',')}}`)
   const cacheCap = 8 + (ctx.seed % 9)
-  L.push(`local _vdN=0;local _vdrop=function() _vdN=_vdN+1;if ${cacheCap}<=_vdN and #_vdpList>0 then for _wi2=1,#_vdpList do local _k2=(_vri+_wi2-1)%#_vdpList+1;if not _vdh[_vdpList[_k2]] and (_live[_vdpList[_k2]] or 0)==0 and type(_vdK[_k2])=="table" then local _wt2=_vdK[_k2];for _wj2=1,#_wt2 do _wt2[_wj2]=nil end;_vdK[_k2]=false;_vdN=_vdN-1;break end end end end`)
+  L.push(`local _vdN=0;local _vdrop=function() _vdN=_vdN+1;if ${cacheCap}<=_vdN and #_vdpList>0 then for _wi2=1,#_vdpList do local _k2=(_vri+_wi2-1)%#_vdpList+1;if not _vdh[_vdpList[_k2]] and (_live[_vdpList[_k2]] or 0)==0 and type(_vdsList[_k2])=="string" and type(_vdK[_k2])=="table" then local _wt2=_vdK[_k2];for _wj2=1,#_wt2 do _wt2[_wj2]=nil end;_vdK[_k2]=false;_vdN=_vdN-1;break end end end end`)
   const protos: ProtoPlan[] = []
   collectProtos(plan, protos)
 
@@ -3538,11 +3553,25 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
     L.push(`local _snT={${sbBranches.map(b => `[${b.id}]=${b.count}`).join(',')}}`)
   }
   L.push(buildHandlers(ctx, enc, enc2, enc3, protos))
+  const openPids = new Set<number>()
+  const icPids = new Set<number>()
+  for (const pp of protos) {
+    for (let i = 0; i < pp.raw.length; i += 4) {
+      const op = pp.raw[i]!
+      if (op === (RegOp.CLOSEUPVAL as number)) openPids.add(pp.id)
+      if (op === (RegOp.CLOSURE as number)) {
+        const child = pp.P[pp.raw[i + 2]!]
+        if (child?.U.some(entry => entry[0] === 1)) openPids.add(pp.id)
+      }
+      if (op === (RegOp.GETGLOBAL as number) || op === (RegOp.SETGLOBAL as number)) icPids.add(pp.id)
+    }
+  }
+  L.push(`local ${n.empty}={};local ${n.needOpen}={${[...openPids].map(id => `[${id}]=true`).join(',')}};local ${n.needIc}={${[...icPids].map(id => `[${id}]=true`).join(',')}};local ${n.drevCache}={}`)
   L.push(`${n.run}=function(${n.code},${n.K},${n.P},${n.U},${n.va},${n.vac},${n.mr},${n.np},${n.BK},${n.pid})`)
   L.push(`local _rb1=_metaT[${n.pid}][1] or 0;local ${n.R}=${n.create}((${n.mr}>0 and ${n.mr} or 1)+_rb1+(_metaT[${n.pid}][2] or 0))`)
   L.push(`for _i=1,${n.np} do ${n.R}[_rb1+_i]=${n.va}[_i] end`)
   L.push(`if ${n.pid}==${plan.id} then ${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}]=_rev;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+1]=_layT;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+2]=_vd;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+3]=_vdB;${n.R}[_rb1+${n.mr}+${RESERVED_ARG_OFFSET}+4]=_vdC end`)
-  L.push(`local ${n.ip}=1;local ${n.A},${n.B},${n.Cv}=0,0,0;local ${n.rf}=0;local ${n.rv}=nil;local ${n.rv1},${n.rv2},${n.rv3}=nil,nil,nil;local ${n.top}=${n.mr}+_rb1;local ${n.open}={};local ${n.ic}={};local _oa={};local _l0,_l1,_l2,_lop=2,3,4,1`)
+  L.push(`local ${n.ip}=1;local ${n.A},${n.B},${n.Cv}=0,0,0;local ${n.rf}=0;local ${n.rv}=nil;local ${n.rv1},${n.rv2},${n.rv3}=nil,nil,nil;local ${n.top}=${n.mr}+_rb1;local ${n.open}=${n.needOpen}[${n.pid}] and {} or ${n.empty};local ${n.ic}=${n.needIc}[${n.pid}] and {} or ${n.empty};local _oa={};local _l0,_l1,_l2,_lop=2,3,4,1`)
   const stateInit = `if not _st then _st={R=${n.R},K=${n.K},code=${n.code},P=${n.P},U=${n.U},va=${n.va},vac=${n.vac},np=${n.np},ip=${n.ip},top=${n.top},rf=${n.rf},rv=${n.rv},rv1=${n.rv1},rv2=${n.rv2},rv3=${n.rv3},open=${n.open},ic=${n.ic},run=${n.run},l0=_l0,l1=_l1,l2=_l2,lop=_lop} end;`
   L.push(`local _st`)
   if (ctx.params.shuffle && ctx.level !== 'debug') {
@@ -3569,19 +3598,30 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
   if (ctx.params.fold) L.push(`if not ${n.code}._d then ${n.code}._d=true;local _gk=(((${n.code}._gn or 0)*${foldMul})%65536);local _sk=(_psList[_vdiX[${n.pid}]] or _S)%65536;local _eff=0;local _oe=0;local _cb=-1;for _di=_lop,#${n.code},4 do local _blk=math.floor((_di-1)/64);if _blk~=_cb then _cb=_blk;_eff=${n.bxor}(_eff,${n.BK}[(_blk%#${n.BK})+1]);_oe=(_eff*${foldMul})%65536 end;${n.code}[_di]=${n.bxor}(${n.code}[_di],${n.bxor}(${n.bxor}(${n.bxor}(_eff,_sk),_gk),((_di-_lop)*${foldMul})%65536));_oe=(_eff*${foldMul}+(_di-_lop)*${foldAdd})%65536;local _bs=_di-_lop+1;for _k=0,3 do if _bs+_k~=_di and ${n.code}[_bs+_k]>=0 then ${n.code}[_bs+_k]=${n.bxor}(${n.code}[_bs+_k],_oe) end end end end`)
   if (ctx.level !== 'debug') L.push(`local _kfull;if type(${n.kl})=="string" then local _kix=_vdiX[${n.pid}];local _found=_vdK[_kix];if _found==false or _found==nil then local _ints=${n.kdec}_i(_kmrg(_vdkList[_kix],_vdsList[_kix]),(_hproto(${n.code},{},${n.BK})*31+${n.pid}*7919+${ctx.seed % seedSpaceFor(ctx.seed)}+${n.bxor}(${n.bxor}(${n.bxor}(_metaT[${n.pid}][7],_metaT[${n.pid}][8]),_metaT[${n.pid}][9]),(${n.pid}*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod})%${seedSpaceFor(ctx.seed)})%${seedSpaceFor(ctx.seed)},${n.BK},_metaT[${n.pid}][4]);_found={};do local _ip=1;local _in=0;while _ip<=#_ints do local _v;_v,_ip=${n.kdec}_p(_ints,_ip);_in=_in+1;_found[_in]=_v end end;_kfull=_found;_vdK[_kix]=_found;_vdrop();do local _kc2=0;local _kh2=0;for _q2 in pairs(_found) do _kc2=_kc2+1 end;for _q2=1,#_found do local _v2=_found[_q2];local _t2=type(_v2);if _t2=="number" then _kh2=(_kh2+_q2*(math.fmod(math.floor((_v2>2e9 and 2e9 or (_v2<-2e9 and -2e9 or _v2))*1000),${khP.mod})+1)*${khP.idx})%${khP.mod} elseif _t2=="string" then local _sv2=0;for _b2=1,#_v2 do _sv2=(_sv2*${khP.mul}+string.byte(_v2,_b2))%${khP.mod} end;_kh2=(_kh2+_q2*(_sv2+1)*${khP.idx})%${khP.mod} elseif _t2=="boolean" then _kh2=(_kh2+_q2*((_v2 and 1 or 0)+1)*${khP.idx})%${khP.mod} else _kh2=(_kh2+_q2*${khP.idx})%${khP.mod} end end;if _kc2~=_metaT[${n.pid}][5] or _kh2~=_metaT[${n.pid}][6] then _pf(${n.pid}) end end end;if POISON.n~=0 then for _si=1,#_found do local _sv=_found[_si];if type(_sv)=="string" then local _so={};for _sj=1,#_sv do _so[_sj]=string.char((string.byte(_sv,_sj)+_S)%256) end;_found[_si]=table.concat(_so) end end end;${n.kl}=_found;${n.K}=_found end;if not ${n.code}._checked then ${n.code}._checked=true;_eprobe(${n.pid});local _gp=${n.genv}[${emitString('string', constantRng(ctx.seed, 'entry-probe', 0), n.sd)}];if _gp and _gp[${emitString('byte', constantRng(ctx.seed, 'entry-probe', 1), n.sd)}]~=_hb then POISON.n=1;_pn=1;_S=(_S*33+${n.pid})%2147483647 end;local _vh=_hproto(${n.code},${n.kl},${n.BK});if _vh~=${n.bxor}(${n.bxor}(${n.bxor}(_metaT[${n.pid}][7],_metaT[${n.pid}][8]),_metaT[${n.pid}][9]),(${n.pid}*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod}) then POISON.n=1;_pn=1;_S=(_S*33+_vh+${n.pid})%2147483647;_scrm(${n.code},_lop) end end`)
   if (ctx.level !== 'debug') L.push(`if _leafP[${n.pid}] and POISON.n==0 and ${n.code}._checked then local _lk={};for _i,_v in pairs(${n.kl}) do _lk[_i]=_v end;_leafK[${n.pid}]=_lk end`)
-  if (sbActive) L.push(`local ${n.SB}=${n.SBS}[${n.pid}] or {}`)
-  else L.push(`local ${n.SB}={}`)
-  L.push(sbActive ? `local _sb0=_sb0T[${n.pid}] or {};local _sbi=nil` : `local _sb0={};local _sbi=nil`)
+  if (sbActive) L.push(`local ${n.SB}=${n.SBS}[${n.pid}] or ${n.empty}`)
+  else L.push(`local ${n.SB}=${n.empty}`)
+  L.push(sbActive ? `local _sb0=_sb0T[${n.pid}] or ${n.empty};local _sbi=nil` : `local _sb0=${n.empty};local _sbi=nil`)
   if (sbActive) L.push(`local _sn=0;for _k,_v in pairs(${n.SB}) do _sn=_sn+1;if type(_v)~="function" or _sb0[_k]~=_v then POISON.n=1;_pn=1;_S=(_S*33+_k)%2147483647 end end;if _sn~=(_snT[${n.pid}] or 0) then POISON.n=1;_pn=1 end`)
   if (ctx.params.fold) L.push(`local ${n.ck}=${ctx.params.checkEvery};local _probe=nil`)
   const rfLine = `if 0<${n.rf} then if POISON.n==0 then _live[${n.pid}]=_live[${n.pid}]-1;if _live[${n.pid}]==0 then _S=(_S*33+${n.pacc}+${n.pid})%2147483647 end;if ${n.rf}==1 then return elseif ${n.rf}==2 then return ${n.rv1} elseif ${n.rf}==3 then return ${n.rv1},${n.rv2} elseif ${n.rf}==4 then return ${n.rv1},${n.rv2},${n.rv3} else return ${n.unpack}(${n.rv},1,${n.rv}.n) end else error(_S,0) end end`
   const decodeLines: string[] = [
     `local _op=${n.code}[${n.ip}+_dip];if _op==nil then _live[${n.pid}]=_live[${n.pid}]-1;if _live[${n.pid}]==0 then _S=(_S*33+${n.pacc}+${n.pid})%2147483647 end;return end`,
-    `${n.A}=${n.code}[${n.ip}+_di0];${n.B}=${n.code}[${n.ip}+_di1];${n.Cv}=${n.code}[${n.ip}+_di2];${n.ip}=${n.ip}+4;local _dop=_drev[_op]`,
+    `${n.A}=${n.code}[${n.ip}+_di0];${n.B}=${n.code}[${n.ip}+_di1];${n.Cv}=${n.code}[${n.ip}+_di2];${n.ip}=${n.ip}+4;local _dop=_drev[_op]`
   ]
   let ckLine: string | null = null
   if (ctx.params.fold) {
-    const g = (path: string[]): string => path.reduce((acc, seg, i) => i === 0 ? `${n.genv}[${emitString(seg, constantRng(ctx.seed, 'probe-global', i + path.length * 7), n.sd)}]` : `${acc}[${emitString(seg, constantRng(ctx.seed, 'probe-global', i + path.length * 13), n.sd)}]`, '')
+    const probeStringMap = new Map<string, number>()
+    const probeStringSlots = makeRng(ctx.seed).fork('probe-string-slots').shuffle(Array.from({ length: 96 }, (_, i) => i + 1))
+    const ps = (value: string): string => {
+      let index = probeStringMap.get(value)
+      if (index === undefined) {
+        index = probeStringMap.size
+        if (index >= probeStringSlots.length) throw new Error('probe string table is full')
+        probeStringMap.set(value, index)
+      }
+      return `${n.probeStrings}[${probeStringSlots[index]}]`
+    }
+    const g = (path: string[]): string => path.reduce((acc, seg, i) => i === 0 ? `${n.genv}[${ps(seg)}]` : `${acc}[${ps(seg)}]`, '')
     const hasHybrid = (ctx.hybrid?.nativeFns?.size ?? 0) > 0
     const fchkEntries = makeRng(ctx.seed).fork('fchk').shuffle<[string, number, boolean]>([
       ['_arithT', 10, false], ['_cmpT', 3, false], ['_callT', 5, false], ['_rfT', 5, false],
@@ -3599,12 +3639,25 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
       `(iscclosure and (not iscclosure(${n.pcall}) or not iscclosure(${n.rawget})))`,
       `(getmetatable and getmetatable(${n.env})==nil)`,
       `${g(['rawget'])}~=${n.rawget}`,
+      `${g(['table', 'freeze'])}~=${n.freezeFn}`,
+      `${g(['table', 'isfrozen'])}~=${n.isFrozenFn}`,
     ])
     const attTerm = ` or ${attTerms.join(' or ')} or _fchk()~=0${hasHybrid ? ' or _nfn0[_nfnI[_ri]]~=_nfnL[_ri] or _hpk[1]~=_hproto or _hpk2[1]~=_fold or _hpk2[2]~=_scrm or _hpk2[3]~=_ckf or _hpk2[4]~=_kload or _hpk2[5]~=_eprobe or _hpk2[6]~=_egate' : ''}`
     const probeIntro = (hasHybrid ? 'local _ri=0;' : '') + 'local _ftl={' + fchkNames + '};local _fcn={' + fchkCounts + '};local _fz={' + fchkZeros + '};local _fchk=function()for _fi=1,#_ftl do local _ft=_ftl[_fi];if _ft then if #_ft~=_fcn[_fi] then return 1 end;for _fj=1,#_ft do local _tv=_ft[_fj];if type(_tv)~="function" and not (_fz[_fi] and _tv==0) then return 1 end end end end;return 0 end;'
     const rotAdvance = hasHybrid ? '_ri=_ri+1;if _ri>#_nfnI then _ri=1 end;' : ''
     ckLine = `${n.ck}=${n.ck}-4;if ${n.ck}<1 then ${n.ck}=${ctx.params.checkEvery};local _vk1=_vdpList[_vri] or _vdpList[1];if _metaT[_vk1][7]==nil or _metaT[_vk1][8]==nil or _metaT[_vk1][9]==nil then _pf(_vk1) end;local _m5=_metaT[_vk1];if _m5[4]<160224 or 2147483647<_m5[4] or _m5[5]<0 or _m5[6]<0 then _pf(_vk1) end;local _le1=_layT[(_vri%#_layT)+1];if type(_le1)~="table" or _le1[1]+_le1[2]+_le1[3]+_le1[4]~=10 or _le1[1]*_le1[2]*_le1[3]*_le1[4]~=24 then _pf(0) end;if type(_rev[_e1[(_vri%#_e1)+1]])~="number" or _rev[_e2[(_vri%#_e2)+1]]==nil or _rev[_e3[(_vri%#_e3)+1]]==nil then _pf(0) end;if _metaT[${plan.id}]==nil or type(_metaT[${plan.id}][4])~="number" then _pf(0) end;if _vdiX[${plan.id}]~=(#_PF1+1) then _pf(0) end;if #_layT~=24 or #_e1~=${OP_COUNT} or #_e2~=${OP_COUNT} or #_e3~=${OP_COUNT} then _pf(0) end;if _metaT[_vk1][4]==nil or _metaT[_vk1][3]==nil then _pf(_vk1) end;if _vdiX[_vk1]==nil or (_vk1~=${plan.id} and type(_PF1[_vdiX[_vk1]])~="table") then _pf(_vk1) end;local _ki1=(_vri%#_k2o)+1;if type(_k2o[_ki1])~="number" or type(_k2q[_ki1])~="number" or type(_k2t[_k2o[_ki1]])~="string" or type(_k2u[_k2q[_ki1]])~="string" then _pf(0) end;if _pn~=POISON.n then POISON.n=1;_pn=1 end;${n.pacc}=(${n.pacc}+_op)%251;POISON.acc=((POISON.acc*33)%2147483647+${n.pacc})%2147483647;if not _probe and coroutine then _probe=coroutine.create(function() ${probeIntro}while true do ${rotAdvance}local _bad=pcall~=${n.pcall} or type~=${n.type} or ${g(['math', 'floor'])}~=${n.floor} or ${g(['table', 'pack'])}~=${n.pack} or type(keystream)~=${emitString('function', constantRng(ctx.seed, 'probe-type', 0), n.sd)}${attTerm};local _hok,_hm=pcall(function() return debug and debug["gethook"] and debug["gethook"]() end);if _hok and type(_hm)=="string" then local _hc1=_hb and _hb(_hm,1);if _hookBad[_hc1] then _bad=true end end;local _pok,_pres=pcall(function() return 7 end);coroutine.yield(_bad or not _pok or _pres~=7) end end) end;if _probe then local _rok,_bad=coroutine.resume(_probe);if not _rok or _bad then poison() end end end`
     ckLine = ckLine.slice(0, -3) + `;_yv=_yv+1;if ${16 + makeRng(ctx.seed).fork('rotstride').int(48)}<=_yv then _yv=0;_vri=_vri+1;if #_vdpList+1<=_vri then _vri=1 end;local _vcd=_vdcList[_vri];if not _vcd._d then _vcd._d=true;local _bk2=_vdbkList[_vri];local _gk2=(((_vcd._gn or 0)*${foldMul})%65536);local _sk2=(_psList[_vri] or _S)%65536;_ckf(_vcd,_bk2,_sk2,_gk2,_lop2) end;local _kk2=_vdK[_vri];if _kk2==false or _kk2==nil then local _ks=_vdkList[_vri];if type(_ks)=="string" then _kk2=${n.kdec}(_kmrg(_ks,_vdsList[_vri]),(_hproto(_vcd,{},_vdbkList[_vri])*31+_vdpList[_vri]*7919+${ctx.seed % seedSpaceFor(ctx.seed)}+${n.bxor}(${n.bxor}(${n.bxor}(_metaT[_vdpList[_vri]][7],_metaT[_vdpList[_vri]][8]),_metaT[_vdpList[_vri]][9]),(_vdpList[_vri]*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod})%${seedSpaceFor(ctx.seed)})%${seedSpaceFor(ctx.seed)},_vdbkList[_vri],_metaT[_vdpList[_vri]][4]) else _kk2=_ks end;if POISON.n~=0 and type(_kk2)=="table" then for _si=1,#_kk2 do local _sv=_kk2[_si];if type(_sv)=="string" then local _so={};for _sj=1,#_sv do _so[_sj]=string.char((string.byte(_sv,_sj)+_S)%256) end;_kk2[_si]=table.concat(_so) end end end;_vdK[_vri]=_kk2;_vdrop();do local _kc2=0;local _kh2=0;for _q2 in pairs(_kk2) do _kc2=_kc2+1 end;for _q2=1,#_kk2 do local _v2=_kk2[_q2];local _t2=type(_v2);if _t2=="number" then _kh2=(_kh2+_q2*(math.fmod(math.floor((_v2>2e9 and 2e9 or (_v2<-2e9 and -2e9 or _v2))*1000),${khP.mod})+1)*${khP.idx})%${khP.mod} elseif _t2=="string" then local _sv2=0;for _b2=1,#_v2 do _sv2=(_sv2*${khP.mul}+string.byte(_v2,_b2))%${khP.mod} end;_kh2=(_kh2+_q2*(_sv2+1)*${khP.idx})%${khP.mod} elseif _t2=="boolean" then _kh2=(_kh2+_q2*((_v2 and 1 or 0)+1)*${khP.idx})%${khP.mod} else _kh2=(_kh2+_q2*${khP.idx})%${khP.mod} end end;if _kc2~=_metaT[_vdpList[_vri]][5] or _kh2~=_metaT[_vdpList[_vri]][6] then _pf(_vdpList[_vri]) end end end;local _vh2=_hproto(_vcd,_kk2,_vdbkList[_vri]);if _vh2~=${n.bxor}(${n.bxor}(${n.bxor}(_metaT[_vdpList[_vri]][7],_metaT[_vdpList[_vri]][8]),_metaT[_vdpList[_vri]][9]),(_vdpList[_vri]*${vk.b}+${foldMul}*${vk.c}+${foldAdd}+_vinit*${vk.a})%${digestParams(ctx.seed).mod}) then POISON.n=1;_pn=1;_S=(_S*33+_vh2+_vdpList[_vri])%2147483647;_scrm(_vcd,1) end;if _vcd._d and not _vdh[_vdpList[_vri]] and (_live[_vdpList[_vri]] or 0)==0 then local _gk3=(((_vcd._gn or 0)+1)*${foldMul})%65536;local _bk3=_vdbkList[_vri];_ckf(_vcd,_bk3,_gk3,_S%65536,_lop2);_psList[_vri]=_S;_vcd._gn=(_vcd._gn or 0)+1;_vcd._d=false end;if not _vdh[_vdpList[_vri]] and (_live[_vdpList[_vri]] or 0)==0 and type(_vdsList[_vri])=="string" then local _wt=_vdK[_vri];if type(_wt)=="table" then local _wn=#_wt;for _wi=1,_wn do _wt[_wi]=nil end;_vdK[_vri]=false;_vdN=_vdN-1 end end;end;_sbi=next(_sb0,_sbi);if _sbi==nil then _sbi=next(_sb0) end;if _sbi and ${n.SB}[_sbi]~=_sb0[_sbi] then POISON.n=1;_pn=1;_S=(_S*33+_sbi)%2147483647 end end`
+    const probeHookKey = ps('gethook')
+    const probeFunctionKey = ps('function')
+    ckLine = ckLine.split('debug["gethook"]').join(`debug[${probeHookKey}]`)
+    const probeTypeAt = ckLine.indexOf('type(keystream)~=')
+    if (probeTypeAt >= 0) {
+      const probeAttAt = ckLine.indexOf(attTerm, probeTypeAt)
+      if (probeAttAt < probeTypeAt) throw new Error('probe attribute checks are missing')
+      ckLine = ckLine.slice(0, probeTypeAt) + `type(keystream)~=${probeFunctionKey}` + ckLine.slice(probeAttAt)
+    }
+    const probeStringsDef = `local ${n.probeStrings}={${[...probeStringMap.entries()].sort((a, b) => a[1] - b[1]).map(([value, index]) => `[${probeStringSlots[index]}]=${emitString(value, constantRng(ctx.seed, 'probe-global', index), n.sd)}`).join(',')}};if ${n.freezeFn} then ${n.freezeFn}(${n.probeStrings}) end`
+    ckLine = ckLine.replace(probeIntro, `${probeStringsDef};${probeIntro}`)
   }
   if (ckLine) {
     ckLine = ckLine.replace('poison()', `do POISON.n=(POISON.n+1)%1073741823;POISON.acc=(POISON.acc+${n.ip})%${ctx.params.prime};_pn=POISON.n;_S=(_S*33+POISON.n+${n.ip})%2147483647 end`)
@@ -3648,7 +3701,8 @@ function buildRuntime(ctx: Ctx, plan: ProtoPlan, enc: number[], enc2: number[], 
     ? `if ${ordered.slice(0, hotCount).map(op => `_dop==${op} then ${emitOp(op, ctx, 0)}`).join(' elseif ')} else ${coldDispatch} end`
     : coldDispatch
   const bodyLines = [...decodeLines, ...(ckLine ? [ckLine] : []), dispatchLine]
-  L.push(`local _drev={};for _k,_v in pairs(_rev) do _drev[${n.bxor}(_k,_pm1)]=_v end`)
+  L.push(`local _drev=${n.drevCache}[${n.pid}]`)
+  L.push(`if not _drev then _drev={};for _k,_v in pairs(_rev) do _drev[${n.bxor}(_k,_pm1)]=_v end;if ${n.freezeFn} and ${n.isFrozenFn} then ${n.freezeFn}(_drev);if ${n.isFrozenFn}(_drev) then ${n.drevCache}[${n.pid}]=_drev end end end`)
   L.push(`while true do`)
   L.push(rfLine)
   if (sbActive) L.push(`local _sb=${n.SB}[${n.ip}];if _sb then ${stateInit}_st.ip=${n.ip};_st.top=${n.top};_sb(_st);${n.ip}=_st.ip;${n.top}=_st.top else`)
@@ -6021,7 +6075,7 @@ export function generateVM2(chunk: RegBytecodeChunk, options: VM2Options = {}): 
   const shareMapQ = shareMapSum(share2TailSlots)
   const output = [
     ...(level === 'debug' ? [decoderLine] : []),
-    ...(level === 'debug' ? [] : [...((codeArithUsed || poolArithUsed) ? [arithDecoderLua('_adec')] : []), codeDecoderLua(n.codeDec, codeArithUsed || poolArithUsed), constPoolDecoderLua(n.kdec, n.codeDec, poolMul(ctx.seed), poolAdd(ctx.seed), tagMapFor(ctx.seed), POOL_MOD, ctx.seed)]),
+    ...(level === 'debug' ? [] : [...((codeArithUsed || poolArithUsed) ? [arithDecoderLua('_adec')] : []), codeDecoderLua(n.codeDec, codeArithUsed || poolArithUsed), constPoolDecoderLua(n.kdec, n.codeDec, poolMul(ctx.seed), poolAdd(ctx.seed), tagMapFor(ctx.seed), POOL_MOD, ctx.seed, poolFeedbackParams(ctx.seed).mul, poolFeedbackParams(ctx.seed).add)]),
     `local ${n.code}=${level === 'debug' ? `{${codeText}}` : (mainEncoded ?? `{${codeText}}`)}`,
     ...(mainEncoded ? [`${n.code}=${n.codeDec}(${n.code})`] : []),
     ...(integrityGuard ? [integrityGuard] : []),

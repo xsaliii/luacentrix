@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { generateVM2, nestedVM2 } from '../src/vm/vm2/generator'
 import { regCompile } from '../src/vm/RegCompiler'
 import { lex } from '../src/lexer/Lexer'
@@ -22,6 +23,16 @@ async function exec(source: string): Promise<unknown[]> {
   }
 }
 
+async function execQuiet(source: string): Promise<unknown[]> {
+  const state = await LuauState.createAsync()
+  state.env.set('print', () => {}, true)
+  try {
+    return await state.loadstring(source, 't', true)()
+  } finally {
+    state.destroy()
+  }
+}
+
 const source = `
 local function outer(n)
   local s = 0
@@ -35,6 +46,15 @@ local function outer(n)
 end
 return outer(100)
 `
+
+test('table-backed constant caches survive eviction', async () => {
+  const fixture = readFileSync(new URL('../../bench/fixtures/prometheus-benchmark.lua', import.meta.url), 'utf8')
+  const chunk = regCompile(ast(fixture))
+  for (const seed of [1234, 4242, 9999]) {
+    const artifact = generateVM2(chunk, { level: 'normal', seed })
+    await execQuiet(artifact)
+  }
+})
 
 test('vm2 secure output does not emit plaintext hybrid functions or superblocks', async () => {
   const chunk = regCompile(ast(source))
