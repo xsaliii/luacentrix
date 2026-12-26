@@ -1,5 +1,12 @@
 # Changelog
 
+## Behavior Parity Lab & UI Correctness
+- Added the Obfuscator's Behavior check: both the original and protected output run twice in fresh, isolated Luau sandboxes; snapshots of return values, print/warn calls, and an optional harness must match before a pass. Harnesses receive source return values as varargs and must return plain data.
+- Added mismatch locations, honest inconclusive states, timeout and cancellation handling, and an optional unsigned JSON parity report bound to the build manifest hashes. Roblox APIs are explicitly out of scope.
+- Local preview can now run the browser obfuscator, and local-only login no longer probes or displays unavailable Discord, QR, passkey, or API-availability messages. Result data is tied to the build that produced it: changing profile or source immediately removes stale output and parity evidence.
+- Fixed the overview's cramped four-up stat cards at intermediate widths with a content-width-aware layout, and clarified that the engine validates generated Luau syntax while Behavior check covers observed behavior.
+- Added runtime parity and worker-client regression coverage, including real Low, Medium, and Max builds, mismatch paths, opaque and truncated snapshots, harness errors, timeout, cancellation, and worker recovery.
+
 ## Performance & Constant Protection
 - Cached frozen per-prototype opcode decoder tables so repeated VM calls no longer rebuild the dispatch map, and reused lazily allocated per-call register-support tables.
 - Cached decoded environment-probe names inside the probe closure, removing repeated string-decoder work without changing probe frequency, coverage, or check cadence.

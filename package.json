@@ -21,7 +21,7 @@
     "bench:luable": "tsx bench/luable.ts",
     "bench:micro": "tsx bench/vm-micro.ts",
     "test:determinism": "tsx --test src/lib/determinism.test.ts",
-    "test:ci": "tsc --noEmit && tsx --test src/lib/semantic-diff.test.ts src/lib/differential-matrix.test.ts src/lib/fuzz-smoke.test.ts src/lib/size-budget.test.ts src/lib/determinism.test.ts Centrix-Obfuscator/tests/number-encoder.test.ts Centrix-Obfuscator/tests/dead-code.test.ts Centrix-Obfuscator/tests/patch-resistance.test.ts Centrix-Obfuscator/tests/leak-resistance.test.ts Centrix-Obfuscator/tests/vm-parity.test.ts",
+    "test:ci": "tsc --noEmit && tsx --test src/lib/semantic-diff.test.ts src/lib/differential-matrix.test.ts src/lib/fuzz-smoke.test.ts src/lib/size-budget.test.ts src/lib/determinism.test.ts src/lib/runtime-parity.test.ts src/lib/runtime-parity-client.test.ts Centrix-Obfuscator/tests/number-encoder.test.ts Centrix-Obfuscator/tests/dead-code.test.ts Centrix-Obfuscator/tests/patch-resistance.test.ts Centrix-Obfuscator/tests/leak-resistance.test.ts Centrix-Obfuscator/tests/vm-parity.test.ts",
     "typecheck:worker": "tsc --noEmit -p worker/tsconfig.json",
     "typecheck:server": "tsc -p tsconfig.server.json",
     "build:server": "esbuild server/main.ts --bundle --platform=node --target=node22 --format=esm --external:better-sqlite3 --outfile=release/server.mjs && tsc -p tsconfig.server.json",

@@ -66,6 +66,7 @@ Creators use it to **obfuscate Luau scripts**, **host protected loaders**, **iss
 - Stack-based and register-based bytecode compilers with multiple VM generators, including polymorphic register VM, VM2, nested VM2 layers, and a native layer.
 - Protection profiles (`low`, `fast`, `medium`, `max`, plus `hybrid` support in engine types/tests) and legacy level presets (`Compact`, `Encoded`, `Hardened`, `Layered`, `Maximum`).
 - Deterministic or freshly seeded builds with external SHA-256 build manifests (`src/lib/build-integrity.ts`), verifiable with the CLI or `npm run verify-build`.
+- Optional **Behavior check** in the Obfuscator: compares two fresh original runs with two fresh protected runs in isolated in-browser Luau sandboxes, supports a plain-data test harness, locates the first difference, and exports an unsigned local report. It covers pure Luau only; Roblox APIs and executors are not simulated.
 - Luau coverage tested for evaluation order, numeric precision, closures/upvalues, interpolation, language-coverage matrices, and Roblox execution via `luau-web`.
 
 ### Script hosting and loaders
@@ -271,7 +272,7 @@ For engine internals — VM options, feature flags, bytecode formats, SemanticIR
 | `/app` | Overview | Workspace dashboard (authenticated). |
 | `/app/scripts` | Scripts | Projects, scripts, settings, loaders, monetization. |
 | `/app/keys` | Keys | Generate and manage license keys. |
-| `/app/obfuscator` | Obfuscator | Obfuscate Luau source with engine profiles. |
+| `/app/obfuscator` | Obfuscator | Obfuscate Luau source with engine profiles and run the optional Behavior check. |
 | `/app/store` | Store | Creator store management. |
 | `/app/account` | Account | Account and profile settings. |
 | `/app/support` | Support | Tickets and messages. |
@@ -306,6 +307,7 @@ The docs sidebar slugs are: `overview`, `quickstart`, `scripts`, `plans`, `auth`
 - `api.ts`, `api-core.ts`, `apiAvailability.ts` — API client and availability checks.
 - `store.ts`, `device.ts`, `ownerQueue.ts` — workspace state, device/HWID identity, owner action queue.
 - `build-integrity.ts`, `configuration-manager.ts` — canonical hashing, manifests, configuration normalization.
+- `runtime-parity.ts`, `runtime-parity.worker.ts`, `runtime-parity-client.ts` — sandbox snapshots, parity classification, worker lifecycle, and unsigned local parity reports.
 - `antiBypass.ts`, `passkeys.ts`, `qrPayload.ts`, `verify.ts`, `verify.worker.ts` — anti-bypass, WebAuthn/passkeys, QR payloads, human verification.
 - `projectLogo.ts`, `siteContent.ts`, `motion.ts` — branding, static content, animation helpers.
 - Accompanying `*.test.ts` suites for determinism, differential matrices, fuzzing, semantic diffs, size budgets, compatibility, and more.
@@ -468,7 +470,7 @@ All scripts run from the repository root.
 | `npm test` | Full suite: `src/lib/*.test.ts`, `src/cli/*.test.ts`, `Centrix-Obfuscator/tests/*.test.ts`, `Centrix-Obfuscator/tests/*.test.mjs`, `worker/tests/*.test.ts`. |
 | `npm run test:engine` | Engine tests (`src/lib/engine.test.ts`). |
 | `npm run test:determinism` | Determinism tests. |
-| `npm run test:ci` | Type-check plus a fast CI subset: semantic diff, differential matrix, fuzz smoke, size budget, determinism, number encoder, dead code, patch resistance, leak resistance, VM parity. |
+| `npm run test:ci` | Type-check plus a fast CI subset: semantic diff, differential matrix, fuzz smoke, size budget, determinism, runtime parity, number encoder, dead code, patch resistance, leak resistance, VM parity. |
 | `npm run test:server` | Self-hosted Node server tests (`server/main.test.ts`). |
 | `npm run typecheck:worker` | Worker TypeScript check. |
 | `npm run typecheck:server` | Server TypeScript check. |

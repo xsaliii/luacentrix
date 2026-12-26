@@ -16,7 +16,7 @@ const workflow = [
 ]
 
 const capabilities = [
-  { title: 'Obfuscate & Lock', detail: 'Protect your source code from decompilers and unauthorized copying before distribution.', icon: <IconCpu size={22} stroke={1.75} aria-hidden="true" />, to: '/app/obfuscator' },
+  { title: 'Obfuscate & Check', detail: 'Protect your source with layered VMs, then compare original and protected behavior in an isolated sandbox before shipping.', icon: <IconCpu size={22} stroke={1.75} aria-hidden="true" />, to: '/app/obfuscator' },
   { title: 'Instant Key Control', detail: 'Generate, pause, reset device locks, or revoke user keys in real time.', icon: <IconKey size={22} stroke={1.75} aria-hidden="true" />, to: '/app/keys' },
   { title: 'Checkpoint Monetization', detail: 'Connect Linkvertise, LootLabs, or custom steps so players unlock keys effortlessly.', icon: <IconLayersLinked size={22} stroke={1.75} aria-hidden="true" />, to: '/getkey' },
   { title: 'Unified Dashboard', detail: 'Organize projects, script versions, and analytics in one distraction-free workspace.', icon: <IconFolder size={22} stroke={1.75} aria-hidden="true" />, to: '/app' },
