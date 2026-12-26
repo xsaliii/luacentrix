@@ -47,7 +47,7 @@ end
 return outer(100)
 `
 
-test('table-backed constant caches survive eviction', async () => {
+test('large-token constant pools survive cache eviction', async () => {
   const fixture = readFileSync(new URL('../../bench/fixtures/prometheus-benchmark.lua', import.meta.url), 'utf8')
   const chunk = regCompile(ast(fixture))
   for (const seed of [1234, 4242, 9999]) {

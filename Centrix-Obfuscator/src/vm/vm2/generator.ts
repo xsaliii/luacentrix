@@ -337,13 +337,14 @@ function encodeArithCode(words: number[]): string | null {
 }
 
 function arithDecoderLua(name: string): string {
-  return `local function ${name}(s) local pool=string.byte(s,2)==32 local M=pool and 262144 or 131072 local function _dg(x) return x==33 and 0 or (x<=91 and x-34 or x-35) end local bytes={} local nb=0 local i=pool and 3 or 2 local L=#s while i<=L do local rem=L-i+1 local cnt=rem>=5 and 5 or rem local v=0 local mult=1 for _j=0,cnt-1 do v=v+_dg(string.byte(s,i+_j))*mult mult=mult*92 end i=i+cnt local nb2=cnt==5 and 4 or cnt-1 for _j=nb2-1,0,-1 do nb=nb+1 bytes[nb]=math.floor(v/256^_j)%256 end end local range=4294967296 local value=0 for _j=1,4 do value=value*256+(bytes[_j] or 0) end local bidx=5 local t={} local function _next() local unit=math.floor(range/M) local sym=math.floor(value/unit) value=value-unit*sym range=unit while range<16777216 do value=value*256+(bytes[bidx] or 0) bidx=bidx+1 range=range*256 end return sym end local count=_next() for _j=1,count do local z=_next() t[_j]=pool and z or (z%2==0 and math.floor(z/2) or -(math.floor(z/2))-1) end return t end`
+  return `local function ${name}(s) local pool=string.byte(s,2)==32 local M=pool and 16777216 or 131072 local function _dg(x) return x==33 and 0 or (x<=91 and x-34 or x-35) end local bytes={} local nb=0 local i=pool and 3 or 2 local L=#s while i<=L do local rem=L-i+1 local cnt=rem>=5 and 5 or rem local v=0 local mult=1 for _j=0,cnt-1 do v=v+_dg(string.byte(s,i+_j))*mult mult=mult*92 end i=i+cnt local nb2=cnt==5 and 4 or cnt-1 for _j=nb2-1,0,-1 do nb=nb+1 bytes[nb]=math.floor(v/256^_j)%256 end end local range=4294967296 local value=0 for _j=1,4 do value=value*256+(bytes[_j] or 0) end local bidx=5 local t={} local function _next() local unit=math.floor(range/M) local sym=math.floor(value/unit) value=value-unit*sym range=unit while range<16777216 do value=value*256+(bytes[bidx] or 0) bidx=bidx+1 range=range*256 end return sym end local count=_next() for _j=1,count do local z=_next() t[_j]=pool and z or (z%2==0 and math.floor(z/2) or -(math.floor(z/2))-1) end return t end`
 }
 
 function encodePoolString(enc: number[]): string | null {
-  if (enc.length <= 120 || enc.length >= 262144) return encodeCodeString(enc)
-  const M = 262144
-  for (const v of enc) if (v < 0 || v >= M) return encodeCodeString(enc)
+  const M = 16777216
+  if (enc.length <= 120 && enc.every(v => v >= 0 && v <= 263308)) return encodeCodeString(enc)
+  if (enc.length >= M) return null
+  for (const v of enc) if (v < 0 || v >= M) return null
   const bytes: number[] = []
   let low = 0
   let range = 4294967296
@@ -3250,6 +3251,7 @@ function serializeProto(p: ProtoPlan, slots: Record<Slot, number>, ctx: Ctx): st
   const parts = new Array<string>(SLOTS.length).fill('nil')
   const kArray = `{${p.K.map((v, i) => emitConstant(v, constantRng(ctx.seed, `proto${p.id}`, i), ctx.names.sd)).join(',')}}`
   const poolStr = ctx.level === 'debug' ? null : encodeConstPool(p.K, poolKeyFor(ctx, p), p.bk, ctx.seed, poolModFor(ctx.seed, p.K))
+  if (ctx.level !== 'debug' && poolStr === null) throw new Error('Constant pool encoding could not represent this prototype')
   if (poolStr) {
     const inner = poolStr.slice(1, -1)
     let share1 = ''
@@ -5994,6 +5996,7 @@ export function generateVM2(chunk: RegBytecodeChunk, options: VM2Options = {}): 
   }
   const mainEncoded = level === 'debug' ? null : encodeArithCode(plan.code)
   const mainPoolBlob = level === 'debug' ? null : encodeConstPool(plan.K, poolKeyFor(ctx, plan), plan.bk, ctx.seed, poolModFor(ctx.seed, plan.K))
+  if (level !== 'debug' && mainPoolBlob === null) throw new Error('Constant pool encoding could not represent the main prototype')
   const mainBkEncoded = level === 'debug' ? null : encodeCodeString(plan.bk)
   const share2Shift = allProtos.length > 1 ? 1 + (seed % (allProtos.length - 1)) : 0
   const vwStart = ctx.params.shuffle && ctx.level !== 'debug' ? `_layT[((_pt[${ctx.slotNames.ID}]*${layoutMul(ctx.seed)}+${layoutOff(ctx.seed)})%24)+1][4]` : '1'
@@ -6025,7 +6028,11 @@ export function generateVM2(chunk: RegBytecodeChunk, options: VM2Options = {}): 
   const rawShares: Array<string | null> = []
   for (const pp of [...flatChildren, plan]) {
     const pool = level === 'debug' ? null : encodeConstPool(pp.K, poolKeyFor(ctx, pp), pp.bk, ctx.seed, poolModFor(ctx.seed, pp.K))
-    if (!pool) { rawShares.push(null); continue }
+    if (!pool) {
+      if (level !== 'debug') throw new Error('Constant pool encoding could not represent a prototype')
+      rawShares.push(null)
+      continue
+    }
     const inner = pool.slice(1, -1)
     let s2 = ''
     for (let i = 0; i < inner.length; i += 2) s2 += inner[i]
